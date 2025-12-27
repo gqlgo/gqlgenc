@@ -10,5 +10,4 @@ gqlgen:
     filename: ./gen/models_gen.go
   schema:
     - testdata/cfg/glob/**/*.graphql
-  enable_model_json_omitempty_tag: true
   enable_model_json_omitzero_tag: true
