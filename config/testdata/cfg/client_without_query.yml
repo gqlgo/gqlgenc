@@ -1,0 +1,8 @@
+schema:
+  files:
+    - testdata/cfg/glob/**/*.graphql
+queries:
+  - "./queries/*.graphql"
+generate:
+  client: ./gen/client.go
+  model: ./gen/models_gen.go
