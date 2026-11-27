@@ -200,6 +200,25 @@ func (s valueStack) appliesTo(typename string) bool {
 	}
 }
 
+// isAtOrigin reports whether the stack holds only the value it was created
+// from: the decoder is reading the keys of the object that value was found in.
+// Deeper entries are fields of that value, read from objects nested in it.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - bool: true when nothing has been pushed on the value the stack started with
+//
+// Preconditions:
+//   - the stack is not empty
+//
+// Postconditions:
+//   - the stack is unchanged
+func (s valueStack) isAtOrigin() bool {
+	return len(s.values) == 1
+}
+
 // top returns the value on top of the stack, where the next JSON value goes.
 //
 // Arguments:
@@ -1135,9 +1154,9 @@ func (d *Decoder) fragmentMatchOf(i int) fragmentMatch {
 		return fragmentMatchApplies
 	}
 
-	// The stack holds only the fragment itself while the keys of the object the fragment
-	// was found in are decoded; deeper entries are fields of the fragment.
-	if stack.possibleTypes != nil && len(stack.values) == 1 {
+	// The __typename of an object nested in the fragment says nothing about the
+	// fragment, so it is ruled out only by the object it was found in.
+	if stack.possibleTypes != nil && stack.isAtOrigin() {
 		return fragmentMatchRuledOut
 	}
 
