@@ -13,6 +13,7 @@ import (
 	"github.com/99designs/gqlgen/plugin/federation"
 
 	"github.com/Yamashou/gqlgenc/v3/config"
+	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 	"github.com/Yamashou/gqlgenc/v3/internal/typebind"
 	"github.com/Yamashou/gqlgenc/v3/introspection"
 
@@ -126,7 +127,7 @@ func schemaFileSources(schemaFilenames []string) ([]*ast.Source, error) {
 // 事前条件: 前回の生成物 (model / query / client の出力ファイル) は、呼び出し側が出力先から
 // 外してある。残っていると、Init() と autobind が前回の生成物の型を束縛先の型として拾う。
 // 事後条件: エラーでも、cache.gqlgen は今回の gqlgen の設定になる。
-func bindTypes(cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gqlgenconfig.Config, error) {
+func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gqlgenconfig.Config, error) {
 	// 設定の束縛 (bind.type.named) を、gqlgen の束縛の表にする。Init() と autobind がこの表へ束縛を書き足す
 	models := make(gqlgenconfig.TypeMap, len(cfg.Models))
 	for typeName, goType := range cfg.Models {
@@ -167,10 +168,13 @@ func bindTypes(cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gq
 	// 並行に実行する。fallback の設定と Autobind は両方が終わってから行う。
 	loadErrCh := make(chan error, 1)
 	go func() {
+		defer perf.Region(ctx, "bindTypes/binder.Load")()
 		loadErrCh <- cache.binder.Load(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)...)
 	}()
 
+	endInit := perf.Region(ctx, "bindTypes/gqlgen.Init")
 	initErr := gqlgenCfg.Init()
+	endInit()
 	cache.gqlgen = gqlgenCfg
 
 	if err := <-loadErrCh; err != nil {
@@ -184,7 +188,10 @@ func bindTypes(cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gq
 	// fallback で使い回し、二重に読み込まない
 	cache.binder.SetFallback(gqlgenCfg.Packages.LoadWithTypes)
 
-	if err := autobind(cache.binder, schema, gqlgenCfg.Models, cfg.TypeAutobind); err != nil {
+	endAutobind := perf.Region(ctx, "bindTypes/autobind")
+	err := autobind(cache.binder, schema, gqlgenCfg.Models, cfg.TypeAutobind)
+	endAutobind()
+	if err != nil {
 		return nil, fmt.Errorf("autobind failed: %w", err)
 	}
 

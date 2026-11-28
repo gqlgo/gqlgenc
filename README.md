@@ -750,7 +750,37 @@ make build # go build ./...
 make test  # go test ./...
 make lint  # golangci-lint run
 make fmt   # golangci-lint fmt
+make bench # gqlgenc コマンド全体の所要時間を測る
 ```
+
+### パフォーマンスの計測
+
+自分のプロジェクトで gqlgenc の遅さを調べるときは、計測のフラグを付けて実行します。どのフラグも生成の結果は変えません。
+
+```shell
+gqlgenc -timing                    # 段階ごとの所要時間を標準エラーへ書く
+gqlgenc -cpuprofile cpu.out        # CPU プロファイル (go tool pprof -http=: cpu.out)
+gqlgenc -memprofile mem.out        # メモリの割り当てのプロファイル (go tool pprof -sample_index=alloc_space mem.out)
+gqlgenc -trace trace.out           # 実行トレース (go tool trace trace.out。段階は User-defined regions に出る)
+```
+
+`-timing` の表は、段階ごとに開始時刻・所要時間・全体に占める割合を出します。入れ子の段階（`bindTypes/gqlgen.Init` など）は字下げして並べます。`go list` を待つ時間は CPU プロファイルに出ないため、CPU プロファイルの合計より `-timing` の所要時間が長い段階は、サブプロセスか別の goroutine を待っています。
+
+gqlgenc 自体の変更で速さがどう変わるかは、`run_bench_test.go` の `BenchmarkRun` で比べます。合成のスキーマとクエリを `testdata/bench/<規模>/`（git の管理外）に書いて生成を実行し、段階ごとの所要時間を `<段階>-ms/op` の指標として出します。
+
+| 規模 | オブジェクト型 | クエリ | 備考 |
+|---|---:|---:|---|
+| `small` | 100 | 20 | |
+| `medium` | 1,000 | 200 | |
+| `large` | 3,000 | 1,000 | |
+| `large-all-models` | 3,000 | 1,000 | `generate.model.onlyUsed: false` |
+
+```shell
+go test -run '^$' -bench 'BenchmarkRun/medium' -benchtime 3x .
+go test -run '^$' -bench 'BenchmarkRun/large$' -benchtime 1x -cpuprofile cpu.out -memprofile mem.out -trace trace.out .
+```
+
+所要時間は、同じマシンで動く他のプロセスの影響を受けます。変更の前後を比べるときは、同じ条件で数回流し、`benchstat` で比べてください。
 
 ## genqlient との比較
 

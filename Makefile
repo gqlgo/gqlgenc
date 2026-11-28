@@ -11,3 +11,7 @@ build:
 
 test:
 	go test -v ./...
+
+# gqlgenc コマンド全体の所要時間を、合成のスキーマとクエリ (small・medium・large) で測る
+bench:
+	go test -run '^$$' -bench BenchmarkRun -benchtime 3x .

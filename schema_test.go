@@ -288,7 +288,7 @@ type Query { user: User }`,
 			schema := newSchema()
 			cache := newPackageCache()
 
-			got, err := bindTypes(tt.args.cfg, schema, cache)
+			got, err := bindTypes(t.Context(), tt.args.cfg, schema, cache)
 
 			if diff := cmp.Diff(tt.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("error diff(-want +got): %s", diff)

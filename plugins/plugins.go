@@ -2,6 +2,7 @@
 package plugins
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Yamashou/gqlgenc/v3/codegen"
 	"github.com/Yamashou/gqlgenc/v3/config"
+	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 	"github.com/Yamashou/gqlgenc/v3/internal/typebind"
 	"github.com/Yamashou/gqlgenc/v3/plugins/clientgen"
 	"github.com/Yamashou/gqlgenc/v3/plugins/modelgen"
@@ -25,6 +27,7 @@ import (
 //
 // queryDocument からは @goFragment を取り除く (サーバーへ送る Document に残さないため)。
 func GenerateCode(
+	ctx context.Context,
 	cfg *config.Config,
 	gqlgenCfg *gqlgenconfig.Config,
 	binder *typebind.Binder,
@@ -33,10 +36,15 @@ func GenerateCode(
 ) error {
 	// modelgen (gqlgen のプラグイン)
 	if cfg.ModelGen.IsDefined() {
+		endWarm := perf.Region(ctx, "GenerateCode/warmPackageNames")
 		warmPackageNames(cfg, gqlgenCfg)
+		endWarm()
 
+		endModelgen := perf.Region(ctx, "GenerateCode/modelgen")
 		modelGen := modelgen.New(gqlgenCfg.Schema, cfg.ModelOnlyUsed, operationQueryDocuments)
-		if err := modelGen.MutateConfig(gqlgenCfg); err != nil {
+		err := modelGen.MutateConfig(gqlgenCfg)
+		endModelgen()
+		if err != nil {
 			return fmt.Errorf("%s failed: %w", modelGen.Name(), err)
 		}
 		// model_gen.go の書き込みで model パッケージの内容が変わるため、binder の
@@ -53,28 +61,38 @@ func GenerateCode(
 
 	// 型生成で @goFragment(type:) を読み取った後、サーバーへ送る Document に残さないよう
 	// AST から @goFragment を除去してから Document を生成する。
+	endResponseTypes := perf.Region(ctx, "GenerateCode/responseTypes")
 	responseTypes, err := codegen.NewGoTypeGenerator(cfg, gqlgenCfg.Schema, models, binder).CreateResponseTypes(queryDocument.Operations)
+	endResponseTypes()
 	if err != nil {
 		return fmt.Errorf("failed to create go types: %w", err)
 	}
 
 	codegen.StripGoFragmentDirectives(queryDocument)
 
+	endOperations := perf.Region(ctx, "GenerateCode/operations")
 	operations, err := codegen.NewOperationGenerator(models, binder).CreateOperations(queryDocument, operationQueryDocuments)
+	endOperations()
 	if err != nil {
 		return fmt.Errorf("failed to create operations: %w", err)
 	}
 
 	// querygen
 	if cfg.QueryGen.IsDefined() {
-		if err := querygen.Generate(cfg, operations, responseTypes); err != nil {
+		endQuerygen := perf.Region(ctx, "GenerateCode/querygen")
+		err := querygen.Generate(cfg, operations, responseTypes)
+		endQuerygen()
+		if err != nil {
 			return fmt.Errorf("querygen failed: %w", err)
 		}
 	}
 
 	// clientgen
 	if cfg.ClientGen.IsDefined() {
-		if err := clientgen.Generate(cfg, operations); err != nil {
+		endClientgen := perf.Region(ctx, "GenerateCode/clientgen")
+		err := clientgen.Generate(cfg, operations)
+		endClientgen()
+		if err != nil {
 			return fmt.Errorf("clientgen failed: %w", err)
 		}
 	}

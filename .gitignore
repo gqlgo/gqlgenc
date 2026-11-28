@@ -1,3 +1,4 @@
 run/testdata/**/actual
 
 gqlgenc
+testdata/bench/

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/Yamashou/gqlgenc/v3/config"
+	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 	"github.com/Yamashou/gqlgenc/v3/plugins"
 	"github.com/Yamashou/gqlgenc/v3/queryparser"
 )
@@ -54,7 +55,9 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 		return fmt.Errorf("failed to change directory: %w", err)
 	}
 
+	endLoadConfig := perf.Region(ctx, "config.LoadConfig")
 	cfg, err := config.LoadConfig(configFile)
+	endLoadConfig()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
@@ -62,7 +65,9 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 	// 前回の出力を、何もロードしないうちに出力先から退避する。出力先のパッケージを束縛先として
 	// ロードするときに、前回の生成物の型を拾わせないためである。消さずに退避するのは、スキーマや
 	// クエリの誤りで生成が失敗したときに、前回の出力を戻すためである (gqlgo/gqlgenc#322)。
+	endBackup := perf.Region(ctx, "backupOutputs")
 	backups, err := backupOutputs(cfg, cache)
+	endBackup()
 	if err != nil {
 		return fmt.Errorf("failed to back up outputs: %w", err)
 	}
@@ -95,25 +100,36 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 // 事後条件: 成功したら backups はすべて確定している。失敗したら、未確定の退避が残っていて、
 // 呼び出し側が restoreOutputBackups で前回の出力を戻せる。
 func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCache, backups []*outputBackup) error {
+	endLoadSchema := perf.Region(ctx, "loadSchema")
 	schema, err := loadSchema(ctx, cfg)
+	endLoadSchema()
 	if err != nil {
 		return fmt.Errorf("failed to load schema: %w", err)
 	}
 
 	// 束縛の失敗 (スキーマの検証・束縛先のパッケージの読み込み) も、スキーマの読み込みの失敗として報告する
-	gqlgenCfg, err := bindTypes(cfg, schema, cache)
+	endBindTypes := perf.Region(ctx, "bindTypes")
+	gqlgenCfg, err := bindTypes(ctx, cfg, schema, cache)
+	endBindTypes()
 	if err != nil {
 		return fmt.Errorf("failed to load schema: %w", err)
 	}
 
+	endLoadQuery := perf.Region(ctx, "queryparser.Load")
 	queryDocument, operationQueryDocuments, err := queryparser.Load(schema, cfg.Query)
+	endLoadQuery()
 	if err != nil {
 		return fmt.Errorf("failed to load query: %w", err)
 	}
 
-	if err := plugins.GenerateCode(cfg, gqlgenCfg, cache.binder, queryDocument, operationQueryDocuments); err != nil {
+	endGenerateCode := perf.Region(ctx, "GenerateCode")
+	err = plugins.GenerateCode(ctx, cfg, gqlgenCfg, cache.binder, queryDocument, operationQueryDocuments)
+	endGenerateCode()
+	if err != nil {
 		return fmt.Errorf("failed to generate code: %w", err)
 	}
+
+	defer perf.Region(ctx, "finishOutputs")()
 
 	// 使用フィルタがすべての型を除いたときに残る、宣言の無い model ファイルを消す
 	if err := removePackageClauseOnlyModel(cfg, cache); err != nil {

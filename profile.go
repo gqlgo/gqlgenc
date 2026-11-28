@@ -1,0 +1,93 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"runtime/pprof"
+	"runtime/trace"
+
+	"github.com/Yamashou/gqlgenc/v3/internal/perf"
+)
+
+// 計測のためのフラグ。go test の同じ名前のフラグと同じ意味で、生成の結果は変えない。
+var (
+	timingOption     = flag.Bool("timing", false, "段階ごとの所要時間を標準エラーへ書く")
+	cpuProfileOption = flag.String("cpuprofile", "", "CPU プロファイルを `file` へ書く (go tool pprof で読む)")
+	memProfileOption = flag.String("memprofile", "", "メモリの割り当てのプロファイルを `file` へ書く (go tool pprof で読む)")
+	traceOption      = flag.String("trace", "", "実行トレースを `file` へ書く (go tool trace で読む。段階は User-defined regions に出る)")
+)
+
+// profiling は、フラグで指定した計測を始め、終えるときに呼ぶ関数を返す。終える関数は、計測の結果を
+// フラグで指定したファイルと stderr へ書く。
+func profiling(stderr io.Writer) (func() error, error) {
+	var stops []func() error
+	stopAll := func() error {
+		errs := make([]error, 0, len(stops))
+		for _, stop := range stops {
+			errs = append(errs, stop())
+		}
+
+		return errors.Join(errs...)
+	}
+
+	if *timingOption {
+		perf.Enable()
+		stops = append(stops, func() error {
+			perf.Disable()
+
+			return perf.WriteReport(stderr, perf.Records())
+		})
+	}
+
+	if *cpuProfileOption != "" {
+		f, err := os.Create(*cpuProfileOption)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("create cpu profile: %w", err), stopAll())
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			return nil, errors.Join(fmt.Errorf("start cpu profile: %w", err), f.Close(), stopAll())
+		}
+		stops = append(stops, func() error {
+			pprof.StopCPUProfile()
+
+			return f.Close()
+		})
+	}
+
+	if *traceOption != "" {
+		f, err := os.Create(*traceOption)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("create trace: %w", err), stopAll())
+		}
+		if err := trace.Start(f); err != nil {
+			return nil, errors.Join(fmt.Errorf("start trace: %w", err), f.Close(), stopAll())
+		}
+		stops = append(stops, func() error {
+			trace.Stop()
+
+			return f.Close()
+		})
+	}
+
+	if *memProfileOption != "" {
+		stops = append(stops, func() error {
+			f, err := os.Create(*memProfileOption)
+			if err != nil {
+				return fmt.Errorf("create memory profile: %w", err)
+			}
+			// 生きているオブジェクトを確定させてからヒープを書く
+			runtime.GC()
+			if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
+				return errors.Join(fmt.Errorf("write memory profile: %w", err), f.Close())
+			}
+
+			return f.Close()
+		})
+	}
+
+	return stopAll, nil
+}

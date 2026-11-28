@@ -53,9 +53,20 @@ func main() {
 		return
 	}
 
-	ctx := context.Background()
-	if err := run(ctx, flag.Args()...); err != nil {
+	stopProfiling, err := profiling(os.Stderr)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	ctx := context.Background()
+	runErr := run(ctx, flag.Args()...)
+	// 失敗した実行でも、そこまでの計測の結果を書く
+	if err := stopProfiling(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	if runErr != nil {
+		fmt.Fprintln(os.Stderr, runErr)
 		os.Exit(1)
 	}
 }
