@@ -260,6 +260,10 @@ v0.x（gqlgo/gqlgenc）で報告されていた以下の issue は v3 で解決�
 - 生成ファイルが import するパッケージ（`encoding/json/jsontext` / `encoding/json/v2` / `client` パッケージ / `bind` で指定されたパッケージ）の名前解決を、生成前に1回の `go list` へまとめて先読みするようにしました。従来はテンプレート描画中に参照パッケージごとに `go list` サブプロセスが起動していました
 - autobind（`bind.type.packages` / `bind.fragment.packages`）と codegen の型解決を、gqlgen の binder ではなく自前の軽量ローダ（`internal/typebind`）で行うようにしました。gqlgen の binder は束縛先パッケージをソースの構文解析・型検査込みでロードしますが、gqlgenc に必要なのは「import パス + 型名 → Go 型」の解決だけなので、コンパイル済みの export data から型情報のみを読みます。大規模なモデルパッケージを束縛する構成ほど効果が大きく、1000ファイル規模の束縛先での実測では生成時間が約28%短縮されました（束縛先が小さい場合は `go list` 1回分の固定費が上回ることがあります）。model 出力先パッケージを `bind.type.packages` にも指定する自己参照レイアウト（生成型を同パッケージの手書きコードが参照する構成）では、modelgen の書き込み後にこのローダのキャッシュを破棄し、codegen が生成後の状態で型解決できるようにしています
 - 束縛先パッケージのロードと gqlgen の初期化（graphql / introspection パッケージのロード）を並行実行するようにしました。どちらも `go list` サブプロセスの待ちが支配的で互いに独立しているため、直列実行の合計時間が長い方の時間まで短縮されます（1000ファイル規模の束縛先での実測で生成時間が約20%短縮）
+- 生成した query・client のファイルの整形を、`go/format.Source` の 1 回の構文解析と出力にまとめました。従来は同じソースを 3 回構文解析して 2 回出力していました。使っている import は字句解析で判定し、import 宣言は goimports と同じ並び（標準パッケージとそれ以外を空行で分け、import パスの順）で書きます。生成されるコードは変わりません
+- gqlgen の modelgen に、Input 型・Enum 型・scalar だけを持つスキーマを渡すようにしました。gqlgen の modelgen は、生成しないオブジェクト型・interface・union についても model を組み立て、そのたびに束縛先パッケージの定義の索引を作り直していました
+- 上の 2 つで、合成のスキーマ（オブジェクト型 3,000・クエリ 1,000）の生成時間が約 39%（3.3 秒 → 2.0 秒）、オブジェクト型 1,000・クエリ 200 で約 25% 短縮されました（`BenchmarkRun` の 3 回の中央値）
+- 段階ごとの所要時間を出す `-timing` と、`-cpuprofile`・`-memprofile`・`-trace` のフラグ、gqlgenc コマンド全体のベンチマーク（`BenchmarkRun`、`make bench`）を追加しました
 - エラーを `%w` でラップし、原因を辿れるようにしました
 - golangci-lint v2（`.golangci.yml`）と GitHub Actions の CI を整備しました
 - インラインフラグメントのデコードで `__typename` を再パースせず、デコード済みの `Typename` フィールドから型名を読むように簡素化しました（`__typename` の自動注入で必ずフィールドが存在することを利用）。型名抽出のための JSON 再パースが1回減ります
