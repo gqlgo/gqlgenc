@@ -12,6 +12,7 @@ require (
 	github.com/vektah/gqlparser/v2 v2.5.34
 	golang.org/x/mod v0.43.0
 	golang.org/x/tools v0.53.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (

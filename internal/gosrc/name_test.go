@@ -68,7 +68,18 @@ func TestToGo(t *testing.T) {
 		// 境界値
 		{name: "アンダースコアだけの名前はそのまま返す", args: args{name: "_"}, want: want{goName: "_"}},
 		{name: "空文字は空文字を返す", args: args{name: ""}, want: want{goName: ""}},
-		{name: "区切りだけの名前は空文字を返す", args: args{name: "__"}, want: want{goName: ""}},
+		// 区切りを捨てると語が残らず、Go の識別子にならない空文字になる
+		// 確認する点: 区切りだけの名前が、Go の識別子でない名前になるか
+		// 起こり得るか: 起こり得る (利用者のクエリから届く)。スキーマの名前は gqlparser が "__" で始まる
+		// 名前を拒むが、別名 (`__: user { id }`) とオペレーション名 (`query __`) は拒まない。gqlgenc は
+		// フィールド名とオペレーションの型名が空の query_gen.go を作り、「generated file is not valid Go」で止まる
+		{name: "[バグの疑い]区切りだけの名前は空文字を返す", args: args{name: "__"}, want: want{goName: ""}},
+		// 先頭の "_" を捨てると数字から始まり、Go の識別子にならない
+		// 確認する点: "_" の後ろに数字が続く名前が、数字から始まる名前になるか
+		// 起こり得るか: 起こり得る (利用者のスキーマとクエリから届く)。`_2: String` は GraphQL の名前として
+		// 正しく、gqlgenc は `2 *string` のフィールドを持つ query_gen.go を作り、「generated file is not valid
+		// Go」で止まる。gqlgen の templates.ToGo も同じ名前を返す
+		{name: "[バグの疑い]先頭のアンダースコアの後ろが数字なら数字から始まる名前を返す", args: args{name: "_2"}, want: want{goName: "2"}},
 		{name: "先頭のアンダースコア2つは捨てる", args: args{name: "__typename"}, want: want{goName: "Typename"}},
 		{name: "先頭のアンダースコアを捨てて頭字語にする", args: args{name: "_id"}, want: want{goName: "ID"}},
 		{name: "数字と数字の間の区切りは残す", args: args{name: "v1_2"}, want: want{goName: "V1_2"}},
