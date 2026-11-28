@@ -1,6 +1,8 @@
 package modelgen
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -112,4 +114,107 @@ type UsedObject {
 			}
 		})
 	}
+}
+
+func TestSchemaForModels(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		schema string
+	}
+
+	type want struct {
+		// types は、写しが持つ型のうち、スキーマに書いた型 (組み込みでない型) の名前
+		types []string
+		// originalTypes は、写した後の元のスキーマが持つ、スキーマに書いた型の名前
+		originalTypes []string
+	}
+
+	tests := []struct {
+		name string
+		args args
+		want want
+	}{
+		{
+			// Input 型のフィールドが参照できる型 (Input・Enum・scalar) だけを残す
+			name: "Input型・Enum型・scalarだけを残しObject・Interface・Unionを除く",
+			args: args{
+				schema: `
+scalar Time
+
+enum Status {
+	ACTIVE
+}
+
+input UserFilter {
+	status: Status
+	since: Time
+}
+
+interface Node {
+	id: ID!
+}
+
+type User implements Node {
+	id: ID!
+}
+
+union SearchResult = User
+
+type Query {
+	users(filter: UserFilter): [User!]!
+	search: [SearchResult!]!
+}
+`,
+			},
+			want: want{
+				types:         []string{"Status", "Time", "UserFilter"},
+				originalTypes: []string{"Node", "Query", "SearchResult", "Status", "Time", "User", "UserFilter"},
+			},
+		},
+		{
+			// 境界値: 残す型が 1 つも無い
+			name: "Input型・Enum型・scalarが無ければスキーマに書いた型を1つも残さない",
+			args: args{
+				schema: `
+type Query {
+	ping: String!
+}
+`,
+			},
+			want: want{
+				types:         nil,
+				originalTypes: []string{"Query"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			schema := gqlparser.MustLoadSchema(&ast.Source{Input: tt.args.schema})
+
+			got := schemaForModels(schema)
+
+			if diff := cmp.Diff(tt.want.types, userDefinedTypeNames(got)); diff != "" {
+				t.Errorf("types diff(-want +got): %s", diff)
+			}
+			if diff := cmp.Diff(tt.want.originalTypes, userDefinedTypeNames(schema)); diff != "" {
+				t.Errorf("original types diff(-want +got): %s", diff)
+			}
+		})
+	}
+}
+
+// userDefinedTypeNames は、schema の型のうち、組み込みでない型の名前を名前の順に返す。
+func userDefinedTypeNames(schema *ast.Schema) []string {
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(schema.Types)) {
+		if !schema.Types[name].BuiltIn {
+			names = append(names, name)
+		}
+	}
+
+	return names
 }

@@ -41,11 +41,10 @@ func GenerateCode(
 		endWarm()
 
 		endModelgen := perf.Region(ctx, "GenerateCode/modelgen")
-		modelGen := modelgen.New(gqlgenCfg.Schema, cfg.ModelOnlyUsed, operationQueryDocuments)
-		err := modelGen.MutateConfig(gqlgenCfg)
+		err := modelgen.Generate(gqlgenCfg, cfg.ModelOnlyUsed, operationQueryDocuments)
 		endModelgen()
 		if err != nil {
-			return fmt.Errorf("%s failed: %w", modelGen.Name(), err)
+			return err //nolint:wrapcheck // modelgen.Generate がプラグインの名前を付けて返す
 		}
 		// model_gen.go の書き込みで model パッケージの内容が変わるため、binder の
 		// キャッシュから外す。model 出力先を bind.type.packages にも指定する構成
