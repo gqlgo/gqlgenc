@@ -26,8 +26,9 @@ var (
 )
 
 // loadMode は export data から型情報だけを読むモード。NeedSyntax を含めないことで
-// x/tools はソースを型検査せず、go list -export が生成した export data を使う。
-const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedTypes
+// x/tools はソースを型検査せず、go list -export が生成した export data を使う。NeedModule は、
+// autobind のパッケージが存在するか (どのモジュールにも属さないパッケージでないか) を確かめるために使う。
+const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedTypes | packages.NeedModule
 
 // Binder は import パスごとのロード済みパッケージを保持する。スレッドセーフではない。
 type Binder struct {
@@ -157,9 +158,16 @@ func (b *Binder) FindType(pkgPath, typeName string) (types.Type, error) {
 // AutobindType は、スキーマの型 schemaTypeName と同じ名前 (または Go の名前へ直した名前) の Go 型を
 // autobind パッケージから順に探し、最初に見つけた型を "import/path.TypeName" の形で返す。
 // どのパッケージにも無ければ空文字を返す。探し方は gqlgen の Config.autobind と同じである。
+//
+// 存在しない import パス (どのモジュールにも属さないパッケージ) は、型を 1 つも持たない空の
+// パッケージとしてロードされ、どの型も束縛されないまま生成が成功してしまう。gqlgen の autobind と
+// 同じく、エラーにする。
 func (b *Binder) AutobindType(schemaTypeName string, autobindPkgs []string) (string, error) {
 	for _, path := range autobindPkgs {
 		pkg, err := b.pkg(path)
+		if err == nil && pkg.Module == nil {
+			err = fmt.Errorf("package does not belong to any module: %s%s", path, loadErrorsNote(pkg))
+		}
 		if err != nil {
 			return "", fmt.Errorf("unable to load %s - make sure you're using an import path to a package that exists: %w", path, err)
 		}

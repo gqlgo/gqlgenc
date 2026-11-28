@@ -30,6 +30,7 @@ v0 からの移行手順は [MIGRATION.md](./MIGRATION.md) を参照してくだ
 - `bind.type.named` の型ごとに書けるキーは `model`（束縛先の Go 型 1 つ）だけです。gqlgen の `models` が持つ他のキー（`forceGenerate`・`fields`・`enum_values`・`extraFields`・`embedExtraFields`）と、`model` のリスト形式はエラーになります。`model` の無い型もエラーになります
 - nil 安全な Getter の生成は `generate.query.getters: true` で切り替えます。レスポンス型は常に公開型として生成します（旧 `export_query_type` トグルは廃止）
 - 設定ファイルに未知のフィールドがあるとエラーになります
+- `bind.type.packages` に存在しないパッケージ（どのモジュールにも属さないパッケージ）があるとエラーになります。これまではどの型も束縛しないまま生成が成功していました。gqlgen の `autobind` と同じ扱いです
 - v0 の `generate` 配下のオプションはセクション再編に伴いすべて廃止しました。`prefix` / `suffix` / `unamedPattern`（生成型名の命名カスタマイズ）、`client` / `clientInterfaceName`（クライアント生成のトグルと interface 名）、`clientV2`、`enableClientJsonOmitemptyTag` / `enableClientJsonOmitzeroTag`（JSON タグのトグル。v1 は `omitzero` 固定）、`onlyUsedModels`（v1 では `generate.model.onlyUsed` としてデフォルト有効。「モデル生成を Input 型と Enum 型に限定」参照）が対象です
 
 ```yaml

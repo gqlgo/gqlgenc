@@ -198,7 +198,7 @@ func newTestPackage(t *testing.T, pkgPath, pkgName string, typeNames ...string) 
 		pkg.Scope().Insert(obj)
 	}
 
-	return &packages.Package{PkgPath: pkgPath, Name: pkgName, Types: pkg}
+	return &packages.Package{PkgPath: pkgPath, Name: pkgName, Types: pkg, Module: &packages.Module{Path: "example.com/shop"}}
 }
 
 func TestBinder_AutobindType(t *testing.T) {
@@ -311,6 +311,26 @@ func TestBinder_AutobindType(t *testing.T) {
 			args: args{
 				schemaTypeName: "Status",
 				autobindPkgs:   []string{"example.com/shop/domain"},
+			},
+			want: want{
+				err: cmpopts.AnyError,
+			},
+		},
+		{
+			// 存在しない import パスは、どのモジュールにも属さない空のパッケージとしてロードされる
+			name: "どのモジュールにも属さないパッケージはエラー",
+			fields: fields{
+				pkgs: map[string]*packages.Package{
+					"example.com/shop/missing": {
+						PkgPath: "example.com/shop/missing",
+						Types:   types.NewPackage("example.com/shop/missing", ""),
+						Errors:  []packages.Error{{Msg: "no required module provides package example.com/shop/missing", Kind: packages.ListError}},
+					},
+				},
+			},
+			args: args{
+				schemaTypeName: "Status",
+				autobindPkgs:   []string{"example.com/shop/missing"},
 			},
 			want: want{
 				err: cmpopts.AnyError,

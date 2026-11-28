@@ -279,6 +279,20 @@ type Query { user: User }`,
 				configModels:   map[string]string{"Date": "domain.Email"},
 			},
 		},
+		{
+			// 存在しないパッケージは型を持たない空のパッケージとしてロードされるため、黙ってどの型も
+			// 束縛しないまま生成を続けないよう、gqlgen の autobind と同じくエラーにする
+			name: "bind.type.packagesに存在しないパッケージがあればエラー",
+			args: args{
+				cfg: &config.Config{
+					TypeAutobind: []string{"example.com/does/not/exist"},
+				},
+			},
+			want: want{
+				configModels: nil,
+				err:          cmpopts.AnyError,
+			},
+		},
 	}
 
 	for _, tt := range tests {
