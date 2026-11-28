@@ -196,7 +196,7 @@ v0 の `RequestInterceptor`（`func(ctx, req, gqlInfo, res, next) error`）の�
 - `res`（デコード済みレスポンス）— デコードは transport の後段で行われるため、型付きの `res` は transport からは見えない。レスポンスを加工したい場合はレスポンスボディの JSON を書き換えれば、その後のデコード結果に反映される
 - `ChainInterceptor` — `withTransport` で包んだ Option を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
 
-詳細は README の「HTTP のカスタマイズ（ヘッダー・認証）」セクションを参照してください。
+詳細は [README.ja.md](./README.ja.md) の「HTTP のカスタマイズ（ヘッダー・認証）」セクションを参照してください。
 
 ## 6. エラーハンドリング
 

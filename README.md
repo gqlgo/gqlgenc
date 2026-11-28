@@ -1,50 +1,52 @@
 # gqlgenc
 
-[gqlgen](https://github.com/99designs/gqlgen) をベースにした、Go 用 GraphQL クライアントのコードジェネレータおよびランタイムライブラリ。
+English | [日本語](./README.ja.md)
 
-## 概要
+A code generator and runtime library for GraphQL clients in Go, based on [gqlgen](https://github.com/99designs/gqlgen).
 
-gqlgenc は、GraphQL スキーマとクエリ（オペレーション）から型安全な Go のクライアントコードを自動生成するツールです。コードを起点にする Code First ではなく、クエリを起点にコードを生成する Query First を採用しています。
+## Overview
 
-- gqlgen ベース。モデル生成には gqlgen の modelgen プラグインをそのまま利用し、設定も gqlgen の形式を踏襲します
-- 生成コードとランタイムは `encoding/json/v2` / `encoding/json/jsontext` を使用します
+gqlgenc generates type-safe Go client code from a GraphQL schema and queries (operations). It takes a Query First approach: it generates code from queries, instead of a Code First approach that starts from code.
 
-v0 からの移行手順は [MIGRATION.md](./MIGRATION.md) を参照してください。
+- Based on gqlgen. gqlgenc uses gqlgen's modelgen plugin as is for model generation, and its configuration follows the gqlgen format
+- The generated code and the runtime use `encoding/json/v2` / `encoding/json/jsontext`
 
-## v1 設計方針
+For migration steps from v0, see [MIGRATION.md](./MIGRATION.md).
 
-- シンプルな生成コード
-- シンプルな実装コード
-- 最小のConfig、設定より規約
-- モダンな言語機能の採用
-- **`http.Client` の責務を持たず、ユーザに全権を渡す** — HTTP の操作（ヘッダー・認証・タイムアウト・ロギング・リトライなど）は標準 `net/http`（`http.RoundTripper`）と自前の `Option` に寄せ、GraphQL クライアント自身はオプションヘルパーを一切持たない
+## v1 Design Principles
 
-## 動作要件
+- Simple generated code
+- Simple implementation code
+- Minimal config, convention over configuration
+- Adoption of modern language features
+- **gqlgenc does not own the `http.Client`; it gives users full control** — HTTP concerns (headers, authentication, timeouts, logging, retries, and so on) belong to the standard `net/http` (`http.RoundTripper`) and your own `Option`. The GraphQL client itself has no option helpers at all
 
-- Go 1.27 以上。Go 1.27 はまだ正式リリースされていないため、リリース候補版のツールチェーン（go1.27rc1）を使用します。go.mod に `toolchain go1.27rc1` を指定しているため、Go 1.21 以降の `go` コマンドであれば必要なツールチェーンは自動でダウンロードされます。手動でインストールする場合:
+## Requirements
+
+- Go 1.27 or later. Go 1.27 is not officially released yet, so gqlgenc uses the release candidate toolchain (go1.27rc1). Because go.mod specifies `toolchain go1.27rc1`, any `go` command from Go 1.21 onward downloads the required toolchain automatically. To install it manually:
 
 ```shell
 go install golang.org/dl/go1.27rc1@latest
 go1.27rc1 download
 ```
 
-## インストール
+## Installation
 
 ```shell
 go install github.com/Yamashou/gqlgenc/v3@latest
-# go の tool 依存として追加する場合
+# To add it as a go tool dependency
 go get -tool github.com/Yamashou/gqlgenc/v3@latest
 ```
 
-> ツールチェーンは gqlgenc の go.mod の `toolchain go1.27rc1` 指定により自動で解決されます。Go 1.27 が正式リリースされたら `toolchain` 指定は不要になります。
+> The `toolchain go1.27rc1` directive in gqlgenc's go.mod resolves the toolchain automatically. Once Go 1.27 is officially released, the `toolchain` directive will no longer be necessary.
 
-## 使い方
+## Usage
 
-### 1. 設定ファイルを書く
+### 1. Write a configuration file
 
-カレントディレクトリ（見つからない場合は親ディレクトリを順に遡る）の `.gqlgenc.yml` / `gqlgenc.yml` / `.gqlgenc.yaml` / `gqlgenc.yaml` を読み込みます。設定ファイルのパスを引数で指定することもでき、複数指定すると1プロセスで順に処理します（後述）。
+gqlgenc reads `.gqlgenc.yml` / `gqlgenc.yml` / `.gqlgenc.yaml` / `gqlgenc.yaml` in the current directory (if none is found, it walks up the parent directories in order). You can also pass configuration file paths as arguments; if you pass several, gqlgenc processes them in order in a single process (see below).
 
-ローカルのスキーマファイルから生成する例:
+Example that generates from local schema files:
 
 ```yaml
 schema:
@@ -67,14 +69,14 @@ generate:
     file: ./query/client_gen.go
 ```
 
-リモートサーバーからイントロスペクションでスキーマを取得する場合は、`schema.files` の代わりに `schema.endpoint` を指定します。
+To fetch the schema from a remote server via introspection, specify `schema.endpoint` instead of `schema.files`.
 
 ```yaml
 schema:
   endpoint:
     url: https://api.example.com/graphql
     headers:
-      Authorization: "Bearer ${TOKEN}" # 環境変数を展開できる
+      Authorization: "Bearer ${TOKEN}" # Environment variables are expanded
 query:
   files:
     - ./query/*.graphql
@@ -87,30 +89,30 @@ generate:
     file: ./gen/client_gen.go
 ```
 
-`schema.endpoint` からの取得は2段階で行います。まず、サーバーが introspection のどの部分に対応しているかを問い合わせます。次に、対応している部分だけを使う introspection クエリを送ります。対応しているサーバーからは、deprecated な引数・input フィールドと、ディレクティブが repeatable かどうかも取得します。古いサーバーはこれらを使うクエリを拒否するため、問い合わせに答えないサーバーには、これらを含まないクエリを送ります。
+Fetching from `schema.endpoint` happens in two steps. First, gqlgenc asks the server which parts of introspection it supports. Next, it sends an introspection query that uses only the supported parts. From servers that support them, gqlgenc also fetches deprecated arguments and input fields, and whether each directive is repeatable. Older servers reject queries that use these, so for servers that do not answer the capability query, gqlgenc sends a query without them.
 
-> **注意（introspection の制限）:** `schema.endpoint` での introspection は、型の list / non-null 入れ子が introspection クエリの `ofType` 深さ（7）を超えると取得できずエラーになります（例: 深くネストしたリスト型）。その場合は `schema.files` でローカルスキーマを指定してください。
+> **Note (introspection limitation):** Introspection via `schema.endpoint` fails with an error when a type's list / non-null nesting exceeds the `ofType` depth (7) of the introspection query (for example, deeply nested list types). In that case, specify a local schema with `schema.files`.
 
-### 2. コードを生成する
+### 2. Generate code
 
-設定ファイルのあるディレクトリで実行します。
+Run the command in the directory that contains the configuration file.
 
 ```shell
 gqlgenc
 ```
 
-設定ファイルのパスを引数で指定することもできます。複数指定すると1プロセスで順に処理します。
+You can also pass configuration file paths as arguments. If you pass several, gqlgenc processes them in order in a single process.
 
 ```shell
 gqlgenc ./service-a/.gqlgenc.yml ./service-b/.gqlgenc.yml
 ```
 
-複数の設定を処理するときは、gqlgen のパッケージ情報のロード（`go list` と型検査。`bind.type.packages` などで使われ、生成時間の大半を占める）を設定間で共有するため、設定ごとに `gqlgenc` を起動するより高速です。次の点に注意してください。
+When gqlgenc processes several configurations, it shares gqlgen's package loading (`go list` and type checking, used by `bind.type.packages` and others, which takes most of the generation time) across configurations, so this is faster than starting `gqlgenc` once per configuration. Note the following:
 
-- 設定内の相対パス（`schema.files` / `query.files` / `generate.*.file` など）は、各設定ファイルのあるディレクトリを基準に解決します
-- 処理は指定した順に行われます。ある設定の生成物（例: `generate.model.file`）を別の設定が `bind.type.packages` で参照する場合は、生成する側を先に指定してください
+- Relative paths in a configuration (`schema.files` / `query.files` / `generate.*.file`, and so on) resolve against the directory of each configuration file
+- gqlgenc processes the configurations in the order you specify. If one configuration's output (for example, `generate.model.file`) is referenced by another configuration via `bind.type.packages`, specify the generating configuration first
 
-### 3. 生成されたクライアントを使う
+### 3. Use the generated client
 
 ```go
 package main
@@ -134,7 +136,7 @@ func main() {
 
 	res, err := c.Post(ctx, query.GetUserOp, query.GetUserVars{ID: "user-1"})
 	if err != nil {
-		// HTTP ステータス異常・GraphQL エラーは errors.As で型別に取り出せる
+		// HTTP status errors and GraphQL errors can be extracted by type with errors.As
 		var httpErr *client.HTTPError
 		if errors.As(err, &httpErr) {
 			fmt.Println("http status:", httpErr.Code)
@@ -143,138 +145,138 @@ func main() {
 		if errors.As(err, &gqlErrs) {
 			fmt.Println("graphql errors:", gqlErrs)
 		}
-		// GraphQL エラー時も res に部分データが入っていることがある
+		// Even on GraphQL errors, res may contain partial data
 	}
 	_ = res
 }
 ```
 
-動作する完全なサンプルは `testdata/integration/basic/` と `run_test.go` を参照してください。
+For a complete working example, see `testdata/integration/basic/` and `run_test.go`.
 
-## 設定仕様
+## Configuration Specification
 
-設定ファイルは YAML 形式で、読み込み時に `os.ExpandEnv` によって環境変数（`${VAR}` / `$VAR`）が展開されます。未知のキーがあるとエラーになります。json/v2 タグや Omittable など v3 が常に必要とする gqlgen 側の設定は内部で固定しており、ユーザーが指定する項目はクライアント生成に必要なものだけに絞っています。
+The configuration file is YAML. On load, `os.ExpandEnv` expands environment variables (`${VAR}` / `$VAR`). Unknown keys cause an error. gqlgenc fixes internally the gqlgen settings that v3 always needs, such as json/v2 tags and Omittable, and limits the user-facing items to what client generation requires.
 
-設定は `schema`（ソース＋スキーマ設定）/ `query`（クエリソース）/ `bind`（GraphQL → Go 型の解決）/ `generate`（出力ファイル）の4セクションです。生成ファイルの package は各 `file` のディレクトリ名から導出されます。
+The configuration has four sections: `schema` (source and schema settings) / `query` (query source) / `bind` (resolving GraphQL to Go types) / `generate` (output files). gqlgenc derives the package of each generated file from the directory name of its `file`.
 
 ```yaml
-# ── スキーマ（ソース＋スキーマ設定） ──
+# ── Schema (source and schema settings) ──
 schema:
-  # []string（glob 可、** 対応）ローカルスキーマファイル。endpoint と排他
+  # []string (glob allowed, ** supported) Local schema files. Mutually exclusive with endpoint
   files:
     - ./schema/*.graphql
 
-  # url / headers イントロスペクションでスキーマを取得するエンドポイント。files と排他
+  # url / headers Endpoint to fetch the schema from via introspection. Mutually exclusive with files
   endpoint:
     url: https://api.example.com/graphql
     headers:
       Authorization: "Bearer ${TOKEN}"
 
-  # int（デフォルト: 0 = 無効）Apollo Federation ディレクティブを含むスキーマへの対応
+  # int (default: 0 = disabled) Support for schemas that contain Apollo Federation directives
   federation:
     version: 2
 
-# ── クエリ（ソース） ──
+# ── Query (source) ──
 query:
-  # []string（必須、glob 可）クエリファイルのパス
+  # []string (required, glob allowed) Paths of query files
   files:
     - ./query/*.graphql
 
-# ── バインド（GraphQL → Go 型の解決。モデル・クエリ両方の生成に効く） ──
+# ── Bind (resolving GraphQL to Go types; affects both model and query generation) ──
 bind:
-  # スキーマの型へのバインド
+  # Binding for schema types
   type:
-    # []string 同名の Go 型が指定パッケージにあれば自動バインド（gqlgen の autobind 相当）
+    # []string Bind automatically if a Go type with the same name exists in the given packages (equivalent to gqlgen's autobind)
     packages:
       - github.com/example/myapp/domain
-    # マップ GraphQL 型名 → Go 型 の明示バインド。型ごとに書けるキーは model（Go 型 1 つ）だけ
+    # map Explicit binding from GraphQL type name to Go type. The only key per type is model (one Go type)
     named:
       Email:
         model: github.com/example/myapp/domain.Email
-  # フラグメントへのバインド
+  # Binding for fragments
   fragment:
-    # []string フラグメント名と同名の Go 型が指定パッケージにあれば、レスポンス型を生成せずバインド
-    # （@goFragment のパッケージ指定版）。bind.type.packages とは独立
+    # []string If a Go type with the same name as the fragment exists in the given packages, bind to it instead of generating a response type
+    # (package-based version of @goFragment). Independent of bind.type.packages
     packages:
       - github.com/example/myapp/domain
 
-# ── 生成（出力ファイル。package は各 file のディレクトリ名から導出） ──
+# ── Generate (output files; package is derived from the directory name of each file) ──
 generate:
-  # input 型・enum 型の model_gen.go。file を省略するとモデル生成をスキップ
-  # （サーバー側 gqlgen で生成したモデルを bind.type.packages で共有する場合）
+  # model_gen.go for input types and enum types. Omit file to skip model generation
+  # (when you share models generated by server-side gqlgen via bind.type.packages)
   model:
     file: ./gen/models_gen.go
-    # bool（デフォルト: true）クエリで使われている Input / Enum 型だけを生成する。
-    # false にするとスキーマの全 Input / Enum 型を生成する
+    # bool (default: true) Generate only the Input / Enum types used by queries.
+    # Set to false to generate all Input / Enum types in the schema
     onlyUsed: true
-  # レスポンス型・UnmarshalJSON・クエリドキュメント定数
+  # Response types, UnmarshalJSON, and query document constants
   query:
     file: ./gen/query_gen.go
-    # bool（デフォルト: false）生成型に nil セーフな getter メソッド（Get<フィールド>()）を生成する。
-    # query_gen.go に生成される全型（レスポンス型・生成フラグメント型）に一律で適用される
+    # bool (default: false) Generate nil-safe getter methods (Get<Field>()) on generated types.
+    # Applies uniformly to all types generated in query_gen.go (response types and generated fragment types)
     getters: false
-  # 型付き variables 構造体と client.Operation 値。指定する場合は generate.query.file も必須
+  # Typed variables structs and client.Operation values. If specified, generate.query.file is also required
   client:
     file: ./gen/client_gen.go
 ```
 
-### バリデーションルール
+### Validation Rules
 
-- `schema.files` と `schema.endpoint` はどちらか一方を必ず指定する（両方指定・両方未指定はエラー）
-- `query.files` は必須
-- `generate.query.file` と `generate.model.file` の少なくとも一方の指定が必須（どちらも無いと生成するものがないためエラー）
-- `generate.client.file` を指定する場合は `generate.query.file` の指定が必須
-- `generate.query.file` と `generate.client.file` は同じディレクトリ（同一パッケージ）でも別ディレクトリでもよい。同一パッケージの場合、client_gen.go はレスポンス型・Document 定数をパッケージ名で修飾せずに参照する
-- クエリ全体でオペレーション名が重複しているとエラー
+- You must specify exactly one of `schema.files` and `schema.endpoint` (specifying both or neither is an error)
+- `query.files` is required
+- At least one of `generate.query.file` and `generate.model.file` is required (with neither, there is nothing to generate, so it is an error)
+- If you specify `generate.client.file`, you must also specify `generate.query.file`
+- `generate.query.file` and `generate.client.file` may be in the same directory (same package) or in different directories. In the same package, client_gen.go references the response types and Document constants without a package qualifier
+- Duplicate operation names across all queries cause an error
 
-## 生成されるコード
+## Generated Code
 
-生成実行時、既存の生成ファイル（model / querygen / clientgen）は事前に削除されます。生成後は goimports で整形されます。
+When generation runs, gqlgenc first deletes the existing generated files (model / querygen / clientgen). After generation, goimports formats them.
 
-### model_gen.go（modelgen）
+### model_gen.go (modelgen)
 
-`generate.model.file` を指定すると、gqlgen 標準の modelgen プラグインを使い、MutateHook で **クエリで使われている Input 型と Enum 型だけ** を生成します。Object / Interface / Union 型は生成しません。
+When you specify `generate.model.file`, gqlgenc uses gqlgen's standard modelgen plugin and, through a MutateHook, generates **only the Input types and Enum types used by queries**. It does not generate Object / Interface / Union types.
 
-- レスポンスの形は query_gen.go の専用型が表現し、再利用したい応答型は `@goFragment` / autobind で既存 Go 型にバインドするため、スキーマの Object 型モデルはクライアントから参照されない
-- 使用判定は、変数定義の Input 型（ネストした Input を再帰的に辿る）と、セレクションセットで参照される Enum 型から行う
-- クエリが Input 型も Enum 型も使っておらず、生成する型が1つも無いときは、model ファイルを出力しない（package 句だけのファイルを残さない。前回の生成で出力した model ファイルがあれば消す）
+- Dedicated types in query_gen.go express the response shape, and response types you want to reuse are bound to existing Go types via `@goFragment` / autobind, so the client never references the schema's Object type models
+- gqlgenc determines usage from the Input types of variable definitions (recursively following nested Inputs) and the Enum types referenced in selection sets
+- When queries use neither Input types nor Enum types and there is no type to generate, gqlgenc does not output the model file (it does not leave a file with only a package clause; if a previous generation produced a model file, gqlgenc deletes it)
 
-`generate.model.file` の指定有無で使い方が分かれます。
+Usage depends on whether you specify `generate.model.file`.
 
-| 観点 | `generate.model.file` を指定 | `generate.model.file` を省略 |
+| Aspect | `generate.model.file` specified | `generate.model.file` omitted |
 | --- | --- | --- |
-| gqlgenc の model 生成 | する（modelgen が動く） | しない |
-| 生成される型 | クエリで使う **Input 型・Enum 型のみ** | なし |
-| Object / Interface / Union | 生成しない | 生成しない |
-| モデルの入手元 | gqlgenc が生成したものを使う | `bind.type.packages` で既存モデル（server 側 gqlgen 生成 など）を参照 |
-| 主な用途 | client と server で model を**共有しない** | client と server で model を**共有する** |
+| gqlgenc model generation | Yes (modelgen runs) | No |
+| Generated types | **Only Input and Enum types** used by queries | None |
+| Object / Interface / Union | Not generated | Not generated |
+| Source of models | Use what gqlgenc generates | Reference existing models (generated by server-side gqlgen, etc.) via `bind.type.packages` |
+| Main use case | Client and server **do not share** models | Client and server **share** models |
 
-enum には gqlgen が `MarshalJSON` / `UnmarshalJSON` を生成するため（[gqlgen#3663](https://github.com/99designs/gqlgen/pull/3663)）、json.Marshal でそのままシリアライズできます。
+Because gqlgen generates `MarshalJSON` / `UnmarshalJSON` for enums ([gqlgen#3663](https://github.com/99designs/gqlgen/pull/3663)), you can serialize them with json.Marshal as is.
 
-生成された enum の `UnmarshalJSON` は `IsValid()` で未知の値を拒否します。そのため、**コード生成後にサーバー側スキーマへ enum 値が追加されると、その値を含むレスポンス全体がデコードエラーになります**（未知 enum を素通しする前方互換動作ではありません）。サーバーが enum 値を増やしたら、クライアントを再生成してください。これは強い型安全と引き換えの挙動です。
+The generated enum `UnmarshalJSON` rejects unknown values via `IsValid()`. Therefore, **if an enum value is added to the server-side schema after code generation, the entire response containing that value fails to decode** (this is not forward-compatible behavior that passes unknown enums through). When the server adds enum values, regenerate the client. This behavior is the trade-off for strong type safety.
 
-### query_gen.go（querygen）
+### query_gen.go (querygen)
 
-オペレーションごとに以下を生成します。
+For each operation, gqlgenc generates the following.
 
-- レスポンス型: セレクションセットの構造に対応したネスト構造体。各フィールドに json タグが付く。`generate.query.getters: true` を指定した場合のみ、各フィールドに nil レシーバ安全な getter メソッドも生成する（デフォルトは生成せず、フィールドへ直接アクセスする）。getter は query_gen.go に生成される全型（オペレーション応答型・生成フラグメント型）に一律で適用される
-- フラグメント対応:
-  - フラグメントスプレッドは `json:"-"` 付きの名前付きフィールド（型名と同名）として表現し、UnmarshalJSONFrom 内で同じ JSON データから直接デコードする。**埋め込みフィールドにはしない**（理由は後述の「フラグメントスプレッドを埋め込まない理由」）。アクセスは常に `t.<フラグメント名>.<フィールド>`
-  - インラインフラグメント（`... on Type`）の枝は `親型名_型条件` の名前付き公開型（例: `UserOperation_User_User`）として生成され、`__typename` の値を見て対応するフィールドにデコードされる。名前付き型のため、利用側は json タグを書かずに値を構築できる。`__typename` がクエリに無くても、インラインフラグメントを含む選択セットには生成時に `__typename` を自動で追加するため、interface / union のデコードが常に動作する
-    - 型条件が interface / union のとき（`... on Node`）は、その型条件を満たす具体型（interface を実装する Object 型・union のメンバー）の `__typename` で値が入る。1つの具体型が複数の型条件を満たすとき（`... on Node` と `... on Image`）は、該当する枝すべてに値が入る
-    - 同じ型への型条件を複数回書くと（`... on Item { id } ... on Item { name }`）、選択を合わせた1つの枝になる。型条件の無いインラインフラグメント（`... { id }` / `... @include(if: $x) { id }`）は、外側の型への型条件として扱う
-  - 同じレスポンスキーのフィールドを複数回選択すると（`detail { code } detail { note }`）、GraphQL のフィールド収集と同じくサブセレクションを合わせた1つのフィールドになる
-  - Go の名前が重なる選択は生成時にエラーにする。別名 `Item` のフィールドと `... on Item`、フラグメント `Item` と `... on Item` はどちらも Go のフィールド `Item` になり、片方が生成型から落ちるため。オペレーションとフラグメントの同じ名前（`query Payload` と `fragment Payload`）、フラグメントの名前と入れ子の型の名前（`fragment Q_Payload` と `query Q { payload { ... } }` の `Q_Payload`）は同じ Go の型名になるため。クエリで別名を付けるか、オペレーション・フラグメントの名前を変えて解消する
-  - フラグメント定義やフィールド選択に `@goFragment(type: "import/path.Type")` を付けると、型を生成せず指定した既存 Go 型にバインドする（`fragment X on T @goFragment(type: "...") { ... }`）。バインド型のデコードは json/v2 のデフォルト（または型自身の `UnmarshalJSON`）に任せる。`@goFragment` はクライアント側のコード生成専用で、サーバーへ送るクエリからは除去される
-  - `bind.fragment.packages` にパッケージを列挙すると、フラグメント名と同名の Go 型がそのパッケージにある場合、`@goFragment` を書かなくても自動でその既存型にバインドする（`bind.type.packages` のクエリ版。マッチ対象はフラグメント名）。明示的な `@goFragment(type: ...)` が付いている場合はそちらが優先される
-- `UnmarshalJSONFrom`（json/v2 の `UnmarshalerFrom`）はフラグメントを含む型にのみ生成される。通常フィールドはメソッドを持たない別名型（`type plain T`）を経由して json/v2 のデフォルトデコードに任せ、フラグメントスプレッドと `__typename` 分岐だけを追加でデコードする。フラグメントを含まない型はメソッド自体を生成せず、デフォルトデコードで処理される
-- `MarshalJSONTo`（json/v2 の `MarshalerTo`）を `UnmarshalJSONFrom` と対で生成する。フラグメントのフィールド（`json:"-"`）を含めて1つの JSON オブジェクトへ平坦化して出力するため、レスポンス型を json/v2 で JSON 化して保存・復元するラウンドトリップが成立する。ゼロ値のフィールドは省略されるため、出力は「復元すると同じ Go 値になる JSON」であり、サーバーレスポンスそのものの再現ではない。同じ値からは毎回同じ JSON になる（フラグメントをまとめたオブジェクトのメンバーは、キーの昇順に並ぶ）。v1 の `encoding/json` は `MarshalJSONTo` を呼ばないため、永続化には `encoding/json/v2` を使うこと
-- クエリドキュメント定数（`<オペレーション名>Document`）
-- `@skip(if:)` / `@include(if:)` の付いたフィールドは、スキーマが非 null でもポインタ（nullable）で生成する。これらは条件によってレスポンスから欠落し得るため、欠落を `nil` で表現できるようにするため。`@skip` / `@include` 自体はサーバーへ送るクエリにそのまま保持される。同じフィールドを条件付きの選択と条件の無い選択（または条件の違う選択）で選ぶと（`payload @include(if: $x) { success } payload { message }`）、`payload` は返っても `success` は返らないことがあるため、条件付きの選択のサブフィールドもポインタにする（条件の無い選択にも現れるものを除く）
+- Response types: nested structs that match the structure of the selection set. Each field has a json tag. Only when you specify `generate.query.getters: true`, gqlgenc also generates nil-receiver-safe getter methods for each field (by default it does not, and you access fields directly). Getters apply uniformly to all types generated in query_gen.go (operation response types and generated fragment types)
+- Fragment support:
+  - A fragment spread is represented as a named field (with the same name as the type) tagged `json:"-"`, and UnmarshalJSONFrom decodes it directly from the same JSON data. **It is not an embedded field** (see "Why Fragment Spreads Are Not Embedded" below for the reason). Access is always `t.<FragmentName>.<Field>`
+  - Each inline fragment (`... on Type`) branch is generated as a named exported type `ParentTypeName_TypeCondition` (for example, `UserOperation_User_User`), and is decoded into the corresponding field based on the value of `__typename`. Because these are named types, callers can construct values without writing json tags. Even if the query has no `__typename`, gqlgenc automatically adds `__typename` at generation time to selection sets that contain inline fragments, so interface / union decoding always works
+    - When the type condition is an interface / union (`... on Node`), the branch receives a value for the `__typename` of any concrete type that satisfies the type condition (Object types that implement the interface, members of the union). When one concrete type satisfies several type conditions (`... on Node` and `... on Image`), all matching branches receive a value
+    - Writing a type condition on the same type more than once (`... on Item { id } ... on Item { name }`) produces one branch that merges the selections. An inline fragment without a type condition (`... { id }` / `... @include(if: $x) { id }`) is treated as a type condition on the enclosing type
+  - Selecting a field with the same response key more than once (`detail { code } detail { note }`) produces one field that merges the subselections, as in GraphQL field collection
+  - Selections whose Go names collide cause an error at generation time. A field aliased `Item` and `... on Item`, or a fragment `Item` and `... on Item`, both become the Go field `Item`, and one of them would be dropped from the generated type. The same name for an operation and a fragment (`query Payload` and `fragment Payload`), or a fragment name and a nested type name (`fragment Q_Payload` and `Q_Payload` from `query Q { payload { ... } }`), become the same Go type name. Resolve these by adding an alias in the query or renaming the operation or fragment
+  - Adding `@goFragment(type: "import/path.Type")` to a fragment definition or field selection binds it to the specified existing Go type instead of generating a type (`fragment X on T @goFragment(type: "...") { ... }`). Decoding of the bound type is left to the json/v2 default (or the type's own `UnmarshalJSON`). `@goFragment` is only for client-side code generation, and gqlgenc removes it from the query sent to the server
+  - If you list packages in `bind.fragment.packages` and a Go type with the same name as a fragment exists in one of those packages, gqlgenc automatically binds the fragment to that existing type without `@goFragment` (the query version of `bind.type.packages`; it matches by fragment name). An explicit `@goFragment(type: ...)` takes precedence
+- `UnmarshalJSONFrom` (json/v2's `UnmarshalerFrom`) is generated only for types that contain fragments. Regular fields go through an alias type without methods (`type plain T`) and are left to json/v2's default decoding; the method additionally decodes only fragment spreads and `__typename` branches. For types without fragments, gqlgenc does not generate the method at all, and default decoding handles them
+- `MarshalJSONTo` (json/v2's `MarshalerTo`) is generated as a pair with `UnmarshalJSONFrom`. It flattens the output into one JSON object, including the fragment fields (`json:"-"`), so a round trip that serializes a response type to JSON with json/v2 and restores it works. Zero-value fields are omitted, so the output is "JSON that restores to the same Go value", not a reproduction of the server response itself. The same value always produces the same JSON (members of the object that merges fragments are sorted by key in ascending order). v1 `encoding/json` does not call `MarshalJSONTo`, so use `encoding/json/v2` for persistence
+- Query document constants (`<OperationName>Document`)
+- Fields with `@skip(if:)` / `@include(if:)` are generated as pointers (nullable) even if the schema says non-null. Because these fields may be missing from the response depending on the condition, a pointer lets `nil` represent the absence. `@skip` / `@include` themselves stay in the query sent to the server. When you select the same field both with a conditional selection and an unconditional selection (or selections with different conditions) (`payload @include(if: $x) { success } payload { message }`), `payload` may be returned without `success`, so the subfields of the conditional selection also become pointers (except those that also appear in the unconditional selection)
 
-### フラグメントスプレッドを埋め込まない理由
+### Why Fragment Spreads Are Not Embedded
 
-フラグメントスプレッドは **埋め込みフィールドではなく名前付きフィールド**（`<フラグメント名> <フラグメント型> json:"-"`）として生成します。
+gqlgenc generates fragment spreads as **named fields, not embedded fields** (`<FragmentName> <FragmentType> json:"-"`).
 
 ```go
 type OptionalProfile struct {
@@ -283,25 +285,25 @@ type OptionalProfile struct {
 }
 ```
 
-埋め込みにすると Go のフィールド昇格が働き、**複数のフラグメントが同名フィールドを持つと曖昧（ambiguous selector）になりコンパイルエラー**になります。上の例で `PublicProfileFields` と `PrivateProfileFields` がどちらも `id` を持つ場合、埋め込みでは Go の規則「最も浅い深さに一意なフィールドが無ければ不正」により `op.id` がコンパイルエラーになります（`Status` / `Age` のように片方にしか無いフィールドは一意なので昇格でき、`op.Status` は通ります）。また直接選択したフィールドと同名のフラグメントフィールドは、直フィールドが shadow して勝つため由来が非自明になります。
+With embedding, Go's field promotion applies, and **when several fragments have a field with the same name, the selector becomes ambiguous (ambiguous selector) and compilation fails**. In the example above, if both `PublicProfileFields` and `PrivateProfileFields` have `id`, embedding makes `op.id` a compile error under Go's rule "if there is no unique field at the shallowest depth, the selector is illegal" (fields that exist in only one of them, such as `Status` / `Age`, are unique and can be promoted, so `op.Status` compiles). Also, a directly selected field shadows and wins over a fragment field with the same name, which makes the origin of the value non-obvious.
 
-これらを避けるため埋め込まず、アクセスは常に `t.<フラグメント名>.<フィールド>`（例: `op.PublicProfileFields.ID`）に統一しています。名前付きでも、デコードは `UnmarshalJSONFrom` 内で各フラグメントを同じ JSON データから個別に展開するため値は正しく入ります（埋め込みの「昇格による短縮アクセス」だけを手放し、デコードの正しさは保たれます）。
+To avoid these problems, gqlgenc does not embed, and access is always `t.<FragmentName>.<Field>` (for example, `op.PublicProfileFields.ID`). Even with named fields, `UnmarshalJSONFrom` expands each fragment separately from the same JSON data, so values are filled in correctly (you give up only the "shortened access through promotion" of embedding, and decoding stays correct).
 
-### omitzero タグの付与（input / model / query）
+### Adding the omitzero Tag (input / model / query)
 
-`omitzero` json タグは、`model_gen.go`（gqlgen modelgen）の **nullable フィールド**に付与されます（input 型・object 型の両方。gqlgenc が内部で常に有効化しています）。`query_gen.go` のレスポンス型には付与しません（フラグメントを含む型の再マーシャルは、生成される `MarshalJSONTo` がゼロ値省略込みで行います）。
+gqlgenc adds the `omitzero` json tag to **nullable fields** in `model_gen.go` (gqlgen modelgen), for both input types and object types (gqlgenc always enables this internally). It does not add it to the response types in `query_gen.go` (re-marshaling of types that contain fragments is done by the generated `MarshalJSONTo`, which omits zero values).
 
-| 対象 | `omitzero` | 理由 |
+| Target | `omitzero` | Reason |
 |---|---|---|
-| **input model**（`model_gen.go` の input 型の nullable フィールド） | 付く | variables として送信されるため意味がある（未設定なら省略 = undefined） |
-| **model**（`model_gen.go` の object/出力型の nullable フィールド） | 付く | gqlgen 標準の挙動。クライアントはレスポンスを query のレスポンス型へデコードするため、出力モデル自体はマーシャルされず実質的な影響は小さい |
-| **query**（`query_gen.go` のレスポンス型） | 付かない | 再マーシャルは生成される `MarshalJSONTo` がゼロ値省略込みで行うためタグは不要 |
+| **input model** (nullable fields of input types in `model_gen.go`) | Added | Meaningful because they are sent as variables (unset means omitted = undefined) |
+| **model** (nullable fields of object/output types in `model_gen.go`) | Added | Standard gqlgen behavior. The client decodes responses into the query response types, so output models themselves are never marshaled and the practical effect is small |
+| **query** (response types in `query_gen.go`) | Not added | The generated `MarshalJSONTo` re-marshals with zero-value omission, so the tag is unnecessary |
 
-`omitzero` の付与に加え、input の nullable フィールドが `graphql.Omittable[T]` になること（未設定（undefined）/ 明示的な null / 値 を区別できる3状態。後述の「variables の undefined / null / 値の指定」参照）も、いずれも gqlgenc が内部で常に有効化しているため設定は不要です。
+In addition to adding `omitzero`, gqlgenc always enables internally that nullable input fields become `graphql.Omittable[T]` (three states that distinguish unset (undefined) / explicit null / value; see "Specifying undefined / null / Value for Variables (Omittable)" below), so no configuration is needed for either.
 
-### client_gen.go（clientgen）
+### client_gen.go (clientgen)
 
-オペレーションごとに型付き variables 構造体（`<オペレーション名>Vars`）と `client.Operation` 値（`<オペレーション名>Op`）を生成します。実行は `Post` メソッドで行い、変数名や型のミスはコンパイルエラーになります。
+For each operation, gqlgenc generates a typed variables struct (`<OperationName>Vars`) and a `client.Operation` value (`<OperationName>Op`). You execute the operation with the `Post` method, and mistakes in variable names or types become compile errors.
 
 ```go
 type UserOperationVars struct {
@@ -309,7 +311,7 @@ type UserOperationVars struct {
 	Size      graphql.Omittable[*int] `json:"size,omitzero"`
 }
 
-var UserOperationOp = client.Operation[UserOperationVars, domain.UserOperation]{
+var UserOperationOp = client.Operation[client.Query, UserOperationVars, domain.UserOperation]{
 	Name:     "UserOperation",
 	Document: domain.UserOperationDocument,
 }
@@ -322,14 +324,14 @@ res, err := c.Post(ctx, query.UserOperationOp, query.UserOperationVars{
 })
 ```
 
-### variables の undefined / null / 値の指定（Omittable）
+### Specifying undefined / null / Value for Variables (Omittable)
 
-nullable な input フィールドと nullable なオペレーション変数は、`graphql.Omittable[T]` 型で生成されます（gqlgenc が内部で常に有効化。json タグには `omitzero` が付きます）。これにより、生成時に挙動を固定することなく、**フィールド/変数ごと・呼び出しごとに undefined（省略）/ null / 値を実行時に使い分け**られます。
+Nullable input fields and nullable operation variables are generated with the `graphql.Omittable[T]` type (gqlgenc always enables this internally; the json tag gets `omitzero`). As a result, without fixing the behavior at generation time, **you can choose undefined (omitted) / null / value at runtime, per field/variable and per call**.
 
 ```go
 type UpdateUserInput struct {
-	ID       UserID                                `json:"id"`            // 必須 → 常に送信
-	Name     graphql.Omittable[*string]            `json:"name,omitzero"` // nullable → 可変
+	ID       UserID                                `json:"id"`            // Required → always sent
+	Name     graphql.Omittable[*string]            `json:"name,omitzero"` // nullable → variable
 	Settings graphql.Omittable[*UserSettingsInput] `json:"settings,omitzero"`
 }
 ```
@@ -337,51 +339,51 @@ type UpdateUserInput struct {
 ```go
 name := "Alice"
 
-// 省略（undefined）: JSON に含めない → サーバーはスキーマのデフォルト/未指定として扱う
+// Omitted (undefined): not included in JSON → the server treats it as the schema default / unspecified
 Name: graphql.Omittable[*string]{},
-// 明示的な null: "name":null
+// Explicit null: "name":null
 Name: graphql.OmittableOf[*string](nil),
-// 値: "name":"Alice"
+// Value: "name":"Alice"
 Name: graphql.OmittableOf(&name),
 ```
 
-各フィールドは独立しているため、「Name は省略・Settings は null・Tags は値」のような組み合わせも自由です。生成時に `omitzero` を固定するトグルは不要で、`graphql.Omittable[T]` により実行時に制御します。
+Each field is independent, so combinations such as "Name omitted, Settings null, Tags with a value" are possible. You do not need a toggle that fixes `omitzero` at generation time; `graphql.Omittable[T]` controls it at runtime.
 
-注意:
+Notes:
 
-- 同じ仕組みが **オペレーション変数**にも適用されます。nullable な変数（例 `$size: Int` → `Vars.Size graphql.Omittable[*int]`）も undefined（省略）/ null / 値を区別でき、省略するとスキーマのデフォルト（`$x: Int = 5` やフィールド引数の `= ...`）が適用されます。非 nullable（必須）変数（例 `$id: ID!` → `Vars.ID string`）は素の型で常に送信されます。既定値を持つ変数は、型が非 nullable でも省略できるため `graphql.Omittable[T]` になります（例 `$first: Int! = 5` → `Vars.First graphql.Omittable[int]`。省略するとサーバーが既定値 5 を使います）。
-- input オブジェクト・変数いずれも、非 nullable（必須）のもの（例 `id: ID!`）は省略できず常に送信されます。
+- The same mechanism applies to **operation variables**. Nullable variables (for example, `$size: Int` → `Vars.Size graphql.Omittable[*int]`) can also distinguish undefined (omitted) / null / value, and when omitted, the schema default (`$x: Int = 5` or a field argument's `= ...`) applies. Non-nullable (required) variables (for example, `$id: ID!` → `Vars.ID string`) use the plain type and are always sent. Variables with a default value can be omitted even if their type is non-nullable, so they become `graphql.Omittable[T]` (for example, `$first: Int! = 5` → `Vars.First graphql.Omittable[int]`; when omitted, the server uses the default value 5).
+- For both input objects and variables, non-nullable (required) ones (for example, `id: ID!`) cannot be omitted and are always sent.
 
-## ランタイム（client パッケージ）
+## Runtime (client Package)
 
 ### API
 
-- `client.NewClient(endpoint string, options ...Option) *Client` — query / mutation 用のクライアント（`Post` / `Get`）
-- `client.NewSubscriptionClient(endpoint string, options ...Option) *SubscriptionClient` — subscription 用のクライアント（`Subscribe`）。endpoint は WebSocket URL（`ws://` / `wss://`）を直接渡す
-- `client.Option`（`func(*http.Client) *http.Client`）— 使用する `http.Client` を返す関数。gqlgenc はヘルパーを一切提供せず、ユーザが自分で書く。`NewClient` / `NewSubscriptionClient` に渡すか、`Post` / `Get` / `Subscribe` に渡すと**その呼び出しだけ**に適用される。`Option` 内で `http.Client` をコピーして返せば、基底クライアントや共有 `http.Client`（`http.DefaultClient` など）を汚さない
-- `client.Operation[Kind, Vars, Res]` / `(*Client).Post[Kind, Vars, Res](ctx, op, vars, options...)` — clientgen が生成する Operation 値を型付き variables で実行するジェネリックメソッド（Go 1.27 の generic methods を使用）。`Kind` は `client.Query` / `client.Mutation` / `client.Subscription` のいずれかで、`Post` は query / mutation のみ受け付ける
-- `(*Client).Get[Vars, Res](ctx, op, vars, options...)` — query オペレーションを HTTP GET で実行する。variables は URL に JSON エンコードされる。GraphQL 仕様により GET は mutation に使えず、`Kind` の型制約でコンパイル時に防がれる
-- `(*SubscriptionClient).Subscribe[Vars, Res](ctx, op, vars, options...) iter.Seq2[*Res, error]` — subscription オペレーションを WebSocket で実行し、結果を逐次返すイテレータを返す
+- `client.NewClient(endpoint string, options ...Option) *Client` — Client for query / mutation (`Post` / `Get`)
+- `client.NewSubscriptionClient(endpoint string, options ...Option) *SubscriptionClient` — Client for subscription (`Subscribe`). Pass the WebSocket URL (`ws://` / `wss://`) directly as the endpoint
+- `client.Option` (`func(*http.Client) *http.Client`) — A function that returns the `http.Client` to use. gqlgenc provides no helpers at all; users write their own. Pass it to `NewClient` / `NewSubscriptionClient`, or pass it to `Post` / `Get` / `Subscribe` to apply it **only to that call**. If the `Option` copies the `http.Client` and returns the copy, it does not pollute the base client or a shared `http.Client` (such as `http.DefaultClient`)
+- `client.Operation[Kind, Vars, Res]` / `(*Client).Post[Kind, Vars, Res](ctx, op, vars, options...)` — A generic method that executes an Operation value generated by clientgen with typed variables (uses Go 1.27 generic methods). `Kind` is one of `client.Query` / `client.Mutation` / `client.Subscription`, and `Post` accepts only query / mutation
+- `(*Client).Get[Vars, Res](ctx, op, vars, options...)` — Executes a query operation with HTTP GET. Variables are JSON-encoded into the URL. Per the GraphQL specification, GET cannot be used for mutations, and the type constraint on `Kind` prevents this at compile time
+- `(*SubscriptionClient).Subscribe[Vars, Res](ctx, op, vars, options...) iter.Seq2[*Res, error]` — Executes a subscription operation over WebSocket and returns an iterator that yields results one by one
 
-それぞれの動くコード例は、`client` パッケージの Example テスト（`client/example_test.go`・`client/example_option_test.go`）にあります。`Post`・ファイルアップロード・`Get`・GraphQL エラーと HTTP エラーの取り出し・`Subscribe`・`Option` の書き方を扱い、`go test` が出力を確かめます。
+Working code examples for each are in the Example tests of the `client` package (`client/example_test.go` and `client/example_option_test.go`). They cover `Post`, file upload, `Get`, extracting GraphQL errors and HTTP errors, `Subscribe`, and how to write an `Option`, and `go test` checks their output.
 
-### HTTP のカスタマイズ（ヘッダー・認証）
+### Customizing HTTP (Headers and Authentication)
 
-**設計方針**: gqlgenc は `http.Client` の設定責務を持たず、ユーザに全権を渡します。ヘッダー付与・認証・タイムアウト・ロギング・リトライ・テスト用 transport などは、すべて標準の `net/http`（`http.RoundTripper`）と自前の `Option` で行います。GraphQL クライアント自身は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などの**オプションヘルパーを一切提供しません**（v0 の Interceptor も廃止）。`Option` は `func(*http.Client) *http.Client` なので、使用する `http.Client` を自由に組み立てて返せます。
+**Design principle**: gqlgenc does not take responsibility for configuring the `http.Client`; it gives users full control. Adding headers, authentication, timeouts, logging, retries, test transports, and so on are all done with the standard `net/http` (`http.RoundTripper`) and your own `Option`. The GraphQL client itself provides **no option helpers at all**, such as `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` (the v0 Interceptor is also removed). `Option` is `func(*http.Client) *http.Client`, so you can freely build and return the `http.Client` to use.
 
 ```go
-// ヘッダー付与・認証などは自前の http.RoundTripper で行う。RoundTripper は
-// リクエストごとに呼ばれるため、ローテーションするトークンや ctx 由来の値にも対応できる
+// Add headers, authentication, and so on with your own http.RoundTripper. A RoundTripper is
+// called for each request, so it also handles rotating tokens and values derived from ctx
 type authTransport struct{ base http.RoundTripper }
 
 func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-    req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
+    req = req.Clone(req.Context()) // A RoundTripper must not modify the original request
     req.Header.Set("Authorization", "Bearer "+tokenFrom(req.Context()))
     return t.base.RoundTrip(req)
 }
 
-// gqlgenc はヘルパーを提供しないので、transport を包む Option は自分で書く。
-// 共有 http.Client を汚さないようコピーしてから transport を差し替える。
+// gqlgenc provides no helpers, so write the Option that wraps the transport yourself.
+// Copy the client before replacing the transport so the shared http.Client is not polluted.
 withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.Option {
     return func(c *http.Client) *http.Client {
         base := c.Transport
@@ -398,30 +400,30 @@ c := client.NewClient(endpoint, withTransport(func(base http.RoundTripper) http.
     return authTransport{base: base}
 }))
 
-// 呼び出し単位で付与する場合は Post / Get / Subscribe にオプションとして渡す
+// To apply it per call, pass it as an option to Post / Get / Subscribe
 c.Post(ctx, op, vars, withTransport(func(base http.RoundTripper) http.RoundTripper {
     return authTransport{base: base}
 }))
 
-// 独自の http.Client（タイムアウト等）をまるごと使いたい場合は、それを返す Option を書く
+// To use your own http.Client (with a timeout, etc.) entirely, write an Option that returns it
 c2 := client.NewClient(endpoint, func(*http.Client) *http.Client {
     return &http.Client{Timeout: 10 * time.Second}
 })
 ```
 
-ヘッダーを付与する `Option` を返すヘルパー（`withHeader`）も、`withTransport` を使って自分で書けます。
+You can also write a helper (`withHeader`) that returns an `Option` adding headers, using `withTransport`.
 
 ```go
-// http.RoundTripper を関数リテラルで書くためのアダプタ
+// Adapter for writing an http.RoundTripper as a function literal
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-// 任意の HTTP ヘッダーを付与する Option を返すヘルパー
+// Helper that returns an Option adding arbitrary HTTP headers
 withHeader := func(headers http.Header) client.Option {
     return withTransport(func(base http.RoundTripper) http.RoundTripper {
         return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-            req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
+            req = req.Clone(req.Context()) // A RoundTripper must not modify the original request
             for key, values := range headers {
                 for _, value := range values {
                     req.Header.Add(key, value)
@@ -432,24 +434,24 @@ withHeader := func(headers http.Header) client.Option {
     })
 }
 
-// クライアント全体に固定ヘッダーを設定する
+// Set fixed headers for the whole client
 c3 := client.NewClient(endpoint, withHeader(http.Header{
     "X-Api-Key":        {"my-api-key"},
     "X-Client-Version": {"1.2.3"},
 }))
 
-// 呼び出し単位で付与する場合は Post / Get / Subscribe に渡す
+// To apply it per call, pass it to Post / Get / Subscribe
 c3.Post(ctx, op, vars, withHeader(http.Header{"X-Request-Id": {requestID}}))
 ```
 
-v0 系にあった GraphQL リクエスト・レスポンスの Interceptor も、同じく `http.RoundTripper` で実現します。GraphQL リクエストは HTTP ボディの JSON（`{"query": ..., "variables": ..., "operationName": ...}`）、GraphQL レスポンスはレスポンスボディの JSON（`{"data": ..., "errors": ...}`）そのものなので、transport で両方を観察・加工できます。複数の処理を組み合わせたい場合は `withTransport` を重ねて包めば、v0 の Interceptor チェーン相当になります。
+The GraphQL request/response Interceptor from v0 is also implemented with `http.RoundTripper`. A GraphQL request is the JSON in the HTTP body (`{"query": ..., "variables": ..., "operationName": ...}`), and a GraphQL response is the JSON in the response body (`{"data": ..., "errors": ...}`), so a transport can observe and modify both. To combine several processing steps, wrap `withTransport` in layers; this is equivalent to the v0 Interceptor chain.
 
 ```go
-// リクエストボディを読み取り、後段が再度読めるよう復元して返す。
-// ボディを観察・加工する transport で再利用できる
+// Read the request body and restore it so later stages can read it again.
+// Reusable in transports that observe or modify the body
 func readRequestBody(req *http.Request) ([]byte, error) {
     if req.Body == nil {
-        return nil, nil // Get で実行した場合はボディが無く、クエリは req.URL.RawQuery に載る
+        return nil, nil // When executed with Get, there is no body and the query is in req.URL.RawQuery
     }
     body, err := io.ReadAll(req.Body)
     if err != nil {
@@ -460,7 +462,7 @@ func readRequestBody(req *http.Request) ([]byte, error) {
     return body, nil
 }
 
-// レスポンスボディを読み取り、後段が再度読めるよう復元して返す
+// Read the response body and restore it so later stages can read it again
 func readResponseBody(resp *http.Response) ([]byte, error) {
     body, err := io.ReadAll(resp.Body)
     resp.Body.Close()
@@ -471,13 +473,13 @@ func readResponseBody(resp *http.Response) ([]byte, error) {
     return body, nil
 }
 
-// v0 の Interceptor 相当: GraphQL のリクエスト・レスポンス JSON を観察・加工する
+// Equivalent to the v0 Interceptor: observe and modify the GraphQL request/response JSON
 type loggingTransport struct{ base http.RoundTripper }
 
 func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-    req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
+    req = req.Clone(req.Context()) // A RoundTripper must not modify the original request
 
-    // リクエスト側: {"query": ..., "variables": ..., "operationName": ...}
+    // Request side: {"query": ..., "variables": ..., "operationName": ...}
     reqBody, err := readRequestBody(req)
     if err != nil {
         return nil, err
@@ -489,7 +491,7 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
         return nil, err
     }
 
-    // レスポンス側: {"data": ..., "errors": ...}
+    // Response side: {"data": ..., "errors": ...}
     respBody, err := readResponseBody(resp)
     if err != nil {
         return nil, err
@@ -498,8 +500,8 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
     return resp, nil
 }
 
-// 戻り値型を http.RoundTripper にしたコンストラクタを用意すると、
-// withTransport にそのまま渡せる
+// A constructor whose return type is http.RoundTripper
+// can be passed to withTransport directly
 func newLoggingTransport(base http.RoundTripper) http.RoundTripper {
     return loggingTransport{base: base}
 }
@@ -507,67 +509,67 @@ func newLoggingTransport(base http.RoundTripper) http.RoundTripper {
 c4 := client.NewClient(endpoint, withTransport(newLoggingTransport))
 ```
 
-v0 の `RequestInterceptor`（`func(ctx, req, gqlInfo, res, next) error`）の各引数との対応は次のとおりです。
+The arguments of the v0 `RequestInterceptor` (`func(ctx, req, gqlInfo, res, next) error`) map as follows.
 
-- `ctx` / `req` — `req`（と `req.Context()`）をそのまま使う
-- `gqlInfo`（パース済みの Query / Variables / OperationName）— transport が見るのはシリアライズ後の JSON ボディ。必要であればボディを `{"query": ..., "variables": ..., "operationName": ...}` としてデコードして参照する
-- `res`（デコード済みレスポンス）— デコードは transport の後段で行われるため、型付きの `res` は transport からは見えない。レスポンスを加工したい場合はレスポンスボディの JSON を書き換えれば、その後のデコード結果に反映される
-- `ChainInterceptor` — `withTransport` で包んだ Option を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
+- `ctx` / `req` — Use `req` (and `req.Context()`) as is
+- `gqlInfo` (parsed Query / Variables / OperationName) — A transport sees the serialized JSON body. If needed, decode the body as `{"query": ..., "variables": ..., "operationName": ...}` and refer to it
+- `res` (decoded response) — Decoding happens after the transport, so the typed `res` is not visible from the transport. To modify the response, rewrite the JSON of the response body; the change is reflected in the subsequent decoding result
+- `ChainInterceptor` — Replace it by passing several Options wrapped with `withTransport` to `NewClient`. The one passed later becomes the outer one (the one that runs first)
 
-なお、自分で `Accept-Encoding: gzip` を設定している場合、transport が見るレスポンスボディは圧縮されたままです（gqlgenc が展開するのは transport の後段）。設定していなければ Go の `http.Transport` が透過的に展開するため、そのまま JSON として読めます。
+Note that if you set `Accept-Encoding: gzip` yourself, the response body the transport sees stays compressed (gqlgenc decompresses it after the transport). If you do not set it, Go's `http.Transport` decompresses it transparently, so you can read it as JSON directly.
 
-テストでは in-memory transport を返す `Option`（上の `withTransport` 等）で差し替えます。
+In tests, swap in an in-memory transport with an `Option` that returns it (such as `withTransport` above).
 
-### リクエスト仕様
+### Request Specification
 
-- HTTP POST で送信する
+- Sent with HTTP POST
 - `Content-Type: application/json;charset=utf-8`
-- `Accept: application/graphql-response+json;charset=utf-8` と `application/json;charset=utf-8`
-- ボディは `{"query": ..., "variables": ..., "operationName": ...}` を json/v2 でエンコードしたもの
+- `Accept: application/graphql-response+json;charset=utf-8` and `application/json;charset=utf-8`
+- The body is `{"query": ..., "variables": ..., "operationName": ...}` encoded with json/v2
 
-GET で実行する場合（`Get` メソッド）は [GraphQL-over-HTTP 仕様](https://graphql.github.io/graphql-over-http/draft/)に従い、`query` / `operationName` / `variables`（JSON 文字列）を URL のクエリ文字列にエンコードします。ボディは持たないため `Content-Type` は付けず、`graphql.Upload` を含む variables はエラーになります（`graphql.Omittable` に包んだ Upload も同じ）。CDN やプロキシでのキャッシュに有効ですが、大きなクエリ・変数は URL 長制限に注意してください。
+When executing with GET (the `Get` method), gqlgenc follows the [GraphQL-over-HTTP specification](https://graphql.github.io/graphql-over-http/draft/) and encodes `query` / `operationName` / `variables` (a JSON string) into the URL query string. There is no body, so no `Content-Type` is set, and variables that contain `graphql.Upload` cause an error (the same applies to an Upload wrapped in `graphql.Omittable`). GET is useful for caching at CDNs and proxies, but watch out for URL length limits with large queries and variables.
 
-### ファイルアップロード
+### File Upload
 
-variables に `graphql.Upload`（`github.com/99designs/gqlgen/graphql`）が含まれる場合、`Post` は [graphql-multipart-request-spec](https://github.com/jaydenseric/graphql-multipart-request-spec) に従った multipart/form-data リクエストを自動的に組み立てます。Upload は variables のエンコード中に検出されるため、ネストした input オブジェクトやリストの中にあっても、nullable な変数・input フィールドに生成される `graphql.Omittable[*graphql.Upload]` の中にあっても動作します。Upload が含まれない場合は通常の JSON リクエストになります。`File` が nil の Upload（必須の `Upload!` 変数の設定し忘れなど）と、`ContentType` が改行を含む Upload は、リクエストを送らずにエラーになります。
+When variables contain `graphql.Upload` (`github.com/99designs/gqlgen/graphql`), `Post` automatically builds a multipart/form-data request following the [graphql-multipart-request-spec](https://github.com/jaydenseric/graphql-multipart-request-spec). Uploads are detected while encoding the variables, so this works even when they are inside nested input objects or lists, or inside the `graphql.Omittable[*graphql.Upload]` generated for nullable variables and input fields. When there is no Upload, the request is a normal JSON request. An Upload whose `File` is nil (for example, when you forget to set a required `Upload!` variable) and an Upload whose `ContentType` contains a newline cause an error without sending the request.
 
-リクエストボディは `io.Pipe` でストリーミング送信するため、ファイル本体をメモリに溜め込みません（大きなファイルでもメモリ使用量は一定）。各ファイルパートの `Content-Type` は `Upload.ContentType` を指定していればそれを使い、無ければ `application/octet-stream` になります。
+The request body is streamed with `io.Pipe`, so the file content is not buffered in memory (memory usage stays constant even for large files). The `Content-Type` of each file part is `Upload.ContentType` if specified, and `application/octet-stream` otherwise.
 
-### レスポンス解析とエラー
+### Response Parsing and Errors
 
-- `Content-Encoding: gzip` のレスポンスは透過的に展開される
-- レスポンスボディを走査して `data` の生 JSON を取り出し、`errors` は `gqlerror.List`（vektah/gqlparser）としてデコードする。`data` は `errors` を読み終えてからレスポンス型へデコードするため、`data` が型と一致しなくても同梱された GraphQL エラーをデコードエラーで握り潰さず、GraphQL エラーを優先して返す
-- エラー時は `ErrorResponse` が返り、`errors.As` で `*client.HTTPError`（HTTP ステータス異常）や `gqlerror.List`（GraphQL エラー）を取り出せる
-- GraphQL エラー時もデコード済みの部分データが `Post` の戻り値として返る（GraphQL は data と errors の共存を許すため）
-- HTTP ステータスが 2xx でも GraphQL レスポンスとしてパースできない場合はエラーになる
-- HTTP ステータスが異常（非2xx）のとき、`HTTPError.Message` にはレスポンスボディの先頭 1 KiB だけを埋め込み（巨大・機微なエラーページがエラー文字列やログを汚さないため）、全文は `HTTPError.Body` に保持する
-- デコードはレスポンスがスキーマの nullability に従うことを前提とする。スキーマが非 null としていたフィールドをサーバーが `null` で返すと、json/v2 がサイレントにゼロ値（空文字・0 など）へデコードし、`null` と「フィールド欠落」を区別しない。コード生成後にサーバー側スキーマが非 null→null へ変わるスキーマ drift はクライアントでは検知できない
-- interface / union のデコードは応答に `__typename` が含まれることを前提とする（クエリには生成時に自動付与する。前述「query_gen.go（querygen）」参照）。サーバーが `__typename` を返さないと、どのインラインフラグメントの枝にもマッチせず、該当フィールドはゼロ値（ポインタなら nil）のままになる（エラーにはならない）
+- Responses with `Content-Encoding: gzip` are decompressed transparently
+- gqlgenc scans the response body, extracts the raw JSON of `data`, and decodes `errors` as a `gqlerror.List` (vektah/gqlparser). It decodes `data` into the response type after it finishes reading `errors`, so even if `data` does not match the type, the accompanying GraphQL errors are not swallowed by a decode error; GraphQL errors are returned with priority
+- On error, an `ErrorResponse` is returned, and you can extract `*client.HTTPError` (HTTP status error) or `gqlerror.List` (GraphQL errors) with `errors.As`
+- Even on GraphQL errors, the decoded partial data is returned as the return value of `Post` (because GraphQL allows data and errors to coexist)
+- Even if the HTTP status is 2xx, a response that cannot be parsed as a GraphQL response is an error
+- When the HTTP status is an error (non-2xx), `HTTPError.Message` embeds only the first 1 KiB of the response body (so that huge or sensitive error pages do not pollute error strings or logs), and `HTTPError.Body` keeps the full body
+- Decoding assumes the response follows the schema's nullability. If the server returns `null` for a field the schema declares non-null, json/v2 silently decodes it to the zero value (empty string, 0, and so on) and does not distinguish `null` from "missing field". The client cannot detect schema drift where the server-side schema changes from non-null to null after code generation
+- Interface / union decoding assumes the response contains `__typename` (gqlgenc adds it to the query automatically at generation time; see "query_gen.go (querygen)" above). If the server does not return `__typename`, no inline fragment branch matches, and the corresponding fields stay at their zero value (nil for pointers) (this is not an error)
 
 ### Subscription
 
-subscription オペレーションは subscription 専用の `SubscriptionClient`（`NewSubscriptionClient` で生成）の `Subscribe` メソッドで実行します。[graphql-transport-ws](https://github.com/enisdenjo/graphql-ws) プロトコルで WebSocket 接続し、結果を `iter.Seq2[*Res, error]` として逐次返します。query / mutation の `Client` とは別の型です。
+Execute subscription operations with the `Subscribe` method of the subscription-only `SubscriptionClient` (created with `NewSubscriptionClient`). It connects over WebSocket with the [graphql-transport-ws](https://github.com/enisdenjo/graphql-ws) protocol and yields results one by one as `iter.Seq2[*Res, error]`. It is a different type from the query / mutation `Client`.
 
 ```go
 c := client.NewSubscriptionClient("wss://api.example.com/graphql")
 
 for res, err := range c.Subscribe(ctx, query.OnMessageOp, query.OnMessageVars{RoomID: "1"}) {
 	if err != nil {
-		// エラー処理
+		// Error handling
 		break
 	}
 	fmt.Println(res.OnMessage.Body)
 }
 ```
 
-- 接続は呼び出しごとに開かれ、サーバーの `complete`、`error`、WebSocket の正常クローズ（1000 / 1001）、または `ctx` の完了で終了します（`range` を抜けた時点でも接続を閉じます）。`complete` を送らずに正常クローズするサーバーでもエラーにはなりません
-- `ctx` がキャンセルされた場合、イテレータはキャンセルエラーを yield せずに終了します
-- ハンドシェイク中（`connection_ack` 待ち）にサーバーが `ping` を送ってきても、`pong` で応答して `connection_ack` を待ち続けます
-- `query`/`mutation` と同じ `client.Operation` 値（`<オペレーション名>Op`）をそのまま使えます。clientgen は subscription も他のオペレーションと同じく `<オペレーション名>Vars` / `<オペレーション名>Op` を生成します
+- A connection opens for each call and ends on the server's `complete`, `error`, a normal WebSocket close (1000 / 1001), or completion of `ctx` (the connection also closes when you exit the `range`). A server that closes normally without sending `complete` does not cause an error
+- If `ctx` is canceled, the iterator ends without yielding a cancellation error
+- If the server sends `ping` during the handshake (while waiting for `connection_ack`), the client responds with `pong` and keeps waiting for `connection_ack`
+- You can use the same `client.Operation` values (`<OperationName>Op`) as for `query`/`mutation`. clientgen generates `<OperationName>Vars` / `<OperationName>Op` for subscriptions just like other operations
 
-### 操作種別と型安全
+### Operation Kinds and Type Safety
 
-clientgen は各オペレーションの種別（query / mutation / subscription）を `client.Operation` の `Kind` 型パラメータに埋め込みます。これにより、実行メソッドと操作種別の不一致がコンパイルエラーになります。
+clientgen embeds the kind of each operation (query / mutation / subscription) in the `Kind` type parameter of `client.Operation`. As a result, a mismatch between the execution method and the operation kind is a compile error.
 
 ```go
 var UserOperationOp = client.Operation[client.Query, ...]{...}
@@ -575,200 +577,200 @@ var UpdateUserOp    = client.Operation[client.Mutation, ...]{...}
 var CountOp         = client.Operation[client.Subscription, ...]{...}
 ```
 
-- `Get` は `client.Query` のみ受け付けます（GET で mutation は GraphQL 仕様違反）
-- `Post` は `client.Query` / `client.Mutation` を受け付けます（subscription は不可）
-- `Subscribe` は `client.Subscription` のみ受け付けます
+- `Get` accepts only `client.Query` (a mutation over GET violates the GraphQL specification)
+- `Post` accepts `client.Query` / `client.Mutation` (not subscriptions)
+- `Subscribe` accepts only `client.Subscription`
 
-### null と undefined の区別
+### Distinguishing null and undefined
 
-input 型の nullable フィールドは `graphql.Omittable[T]` になり（gqlgenc が内部で常に有効化）、null と undefined を区別して送信できます。
+Nullable fields of input types become `graphql.Omittable[T]` (gqlgenc always enables this internally), so you can send null and undefined distinctly.
 
 ```go
-// undefined: キー自体が送信されない
+// undefined: the key itself is not sent
 input := UpdateUserInput{
 	Name: graphql.Omittable[*string]{},
 }
 
-// null: {"name": null} が送信される
+// null: {"name": null} is sent
 input := UpdateUserInput{
 	Name: graphql.OmittableOf[*string](nil),
 }
 ```
 
-## アーキテクチャと処理フロー
+## Architecture and Processing Flow
 
-`gqlgenc` コマンドは次の順に処理します。
+The `gqlgenc` command processes in the following order.
 
-1. **設定読み込み**（`config.LoadConfig`）: 設定ファイルの探索、YAML パース（環境変数展開・未知キー検出）、バリデーション
-2. **前回の出力の退避**（`output_backup.go` の `backupOutputs`）: 設定された出力ファイル（model / query / client）を `<ファイル名>.gqlgenc.bak` へ移す。出力先のパッケージを束縛先としてロードするときに、前回の生成物の型を拾わないようにするためである。以降のどこかで失敗したときは、退避したファイルを元へ戻す（前回の出力を消さない）。プロセスが強制終了されて退避ファイルが残った場合は、次の実行がそれを前回の出力として扱い、成功か失敗かに応じて片付ける
-3. **スキーマ読み込み**（`schema.go` の `loadSchema`）: `schema.files` のファイルを読むか、`schema.endpoint` 指定時は `introspection.LoadRemoteSchema` でサーバーからスキーマを取得する。`LoadRemoteSchema` は、サーバーが introspection のどの部分（deprecated な引数・input フィールド、repeatable なディレクティブ）に対応しているかを問い合わせてから、対応している部分だけを使う introspection クエリを送る。`schema.federation.version` を指定したときは、federation のディレクティブの定義をスキーマへ足す
-4. **型の束縛**（`schema.go` の `bindTypes`）: gqlgen の設定を組み立てて `Init()` を実行し、`bind.type.packages` のパッケージから同じ名前の Go 型を束縛する。interface の実装リストをソートして出力を決定的にする。gqlgen の設定は利用者に見せず、ここで v3 が常に使う値に固定する
-5. **クエリ読み込み**（`queryparser.Load`）: クエリファイルをパースしてスキーマに対して検証し、オペレーション単位の QueryDocument（参照フラグメント込み）に分割する
-6. **コード生成**（`plugins.GenerateCode`）: modelgen → オペレーションとレスポンスの型の構築（codegen）→ querygen → clientgen の順に実行する。codegen は、レスポンスの型ごとに型名とフィールドの一覧（選択の種類・インラインフラグメントの型条件を満たす具体型つき）を作り、querygen はそれを読んで書き出すだけで、選択の種類を判定し直さない
-7. **出力の検査**（`output_validate.go` の `validateOutputs`）: 生成した出力ファイルが Go のソースとして構文解析できることを確かめる。model を書く gqlgen も、query と client を書く gqlgenc（`internal/gosrc` の `WriteFile`）も、出力の整形（gofmt）に失敗したときは整形前の内容をそのまま出力する。束縛した型を解決できなかったときに出る `*invalid type` のような読めないコードを出力として採用しないよう、ここで失敗にして前回の出力へ戻す。エラーには、最初の構文エラーの位置とその行、束縛に使うパッケージの読み込みエラー（あれば）を載せる
-8. **出力の確定**（`output_backup.go` の `commitOutputBackups`）: 使用フィルタがすべての型を除いて宣言の無くなった model ファイルを消し、生成した内容が前回と同じ出力は前回のファイルを戻す（更新時刻が変わらないので、下流のビルドが走り直さない）。内容が変わった出力だけが、生成したファイルに置き換わる
+1. **Load configuration** (`config.LoadConfig`): Find the configuration file, parse the YAML (expanding environment variables and detecting unknown keys), and validate
+2. **Back up previous outputs** (`backupOutputs` in `output_backup.go`): Move the configured output files (model / query / client) to `<file name>.gqlgenc.bak`. This prevents gqlgenc from picking up the types of the previous output when it loads the output package as a binding target. If any later step fails, gqlgenc restores the backed-up files (it does not lose the previous output). If the process is killed and backup files remain, the next run treats them as the previous output and cleans them up according to success or failure
+3. **Load schema** (`loadSchema` in `schema.go`): Read the files in `schema.files`, or, when `schema.endpoint` is specified, fetch the schema from the server with `introspection.LoadRemoteSchema`. `LoadRemoteSchema` asks which parts of introspection the server supports (deprecated arguments and input fields, repeatable directives) and then sends an introspection query that uses only the supported parts. When `schema.federation.version` is specified, gqlgenc adds the federation directive definitions to the schema
+4. **Bind types** (`bindTypes` in `schema.go`): Build the gqlgen configuration, run `Init()`, and bind Go types with the same names from the packages in `bind.type.packages`. Sort the interface implementation lists to make the output deterministic. The gqlgen configuration is not exposed to users; this step fixes it to the values v3 always uses
+5. **Load queries** (`queryparser.Load`): Parse the query files, validate them against the schema, and split them into a QueryDocument per operation (including referenced fragments)
+6. **Generate code** (`plugins.GenerateCode`): Run modelgen → building operations and response types (codegen) → querygen → clientgen in that order. codegen builds, for each response type, the type name and the list of fields (with the selection kind and the concrete types that satisfy inline fragment type conditions); querygen only reads and writes them out and does not re-determine selection kinds
+7. **Validate outputs** (`validateOutputs` in `output_validate.go`): Check that the generated output files parse as Go source. Both gqlgen, which writes the model, and gqlgenc (`WriteFile` in `internal/gosrc`), which writes query and client, output the unformatted content as is when formatting (gofmt) fails. To avoid adopting unreadable code such as `*invalid type`, which appears when a bound type cannot be resolved, this step fails and restores the previous outputs. The error includes the position and line of the first syntax error, and the load errors of packages used for binding (if any)
+8. **Commit outputs** (`commitOutputBackups` in `output_backup.go`): Delete a model file that has no declarations left because the usage filter excluded every type, and for outputs whose generated content is the same as before, restore the previous file (the modification time does not change, so downstream builds do not rerun). Only outputs whose content changed are replaced with the generated files
 
-### シーケンス図（コード生成）
+### Sequence Diagram (Code Generation)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as ユーザー
+    actor U as User
     participant run as run.go
     participant cfg as config
     participant intro as introspection
     participant cl as client
-    participant srv as GraphQLサーバー
+    participant srv as GraphQL server
     participant qp as queryparser
     participant gen as plugins / codegen
-    participant out as 生成ファイル
+    participant out as Generated files
 
-    U->>run: gqlgenc 実行
+    U->>run: Run gqlgenc
     run->>cfg: FindConfigFile + LoadConfig
-    Note over cfg: 設定ファイル探索 / YAMLパース<br/>検証 / schema.files のグロブの展開
-    cfg-->>run: *Config（設定の値だけを持つ）
+    Note over cfg: Find config file / parse YAML<br/>validate / expand schema.files globs
+    cfg-->>run: *Config (holds only configuration values)
 
-    run->>out: 前回の出力を .gqlgenc.bak へ退避（失敗時は元へ戻す）
+    run->>out: Back up previous outputs to .gqlgenc.bak (restore on failure)
 
-    alt schema.files（ローカル）
-        run->>run: loadSchema: スキーマファイルを AST 化
-    else schema.endpoint（リモート）
+    alt schema.files (local)
+        run->>run: loadSchema: parse schema files into AST
+    else schema.endpoint (remote)
         run->>intro: LoadRemoteSchema(endpoint)
-        intro->>cl: client.Post(capability の問い合わせ)
+        intro->>cl: client.Post(capability query)
         cl->>srv: HTTP POST
-        srv-->>cl: introspection の型が持つフィールドと引数
-        cl-->>intro: introspection.CapabilityQuery（失敗したら capability なしとして続ける）
+        srv-->>cl: Fields and arguments of introspection types
+        cl-->>intro: introspection.CapabilityQuery (on failure, continue with no capabilities)
         intro->>cl: client.Post(NewQuery(capabilities))
         cl->>srv: HTTP POST
-        srv-->>cl: __schema 結果
+        srv-->>cl: __schema result
         cl-->>intro: introspection.Query
         intro->>intro: SchemaFromIntrospection → AST
         intro-->>run: schema (AST)
     end
-    run->>run: bindTypes: gqlgen Init() / autobind / Implements ソート
+    run->>run: bindTypes: gqlgen Init() / autobind / sort Implements
 
     run->>qp: Load(schema, query.files)
-    qp->>qp: クエリファイルを glob で読込
-    qp->>qp: パース + __typename 注入 + @goFragment 宣言
-    qp->>qp: 検証 + オペレーション単位へ分割
+    qp->>qp: Read query files by glob
+    qp->>qp: Parse + inject __typename + declare @goFragment
+    qp->>qp: Validate + split per operation
     qp-->>run: QueryDocument / OperationQueryDocuments
 
-    run->>gen: GenerateCode(設定, 束縛の結果, クエリ)
-    opt generate.model.file 指定あり
-        gen->>out: model_gen.go（modelgen）
+    run->>gen: GenerateCode(config, binding results, queries)
+    opt generate.model.file specified
+        gen->>out: model_gen.go (modelgen)
     end
-    gen->>gen: CreateResponseTypes → レスポンスの型（型名とフィールドの一覧）
-    gen->>gen: @goFragment 除去 + Document ミニファイ
-    opt generate.query.file 指定あり
-        gen->>out: query_gen.go（レスポンス型 + UnmarshalJSONFrom）
+    gen->>gen: CreateResponseTypes → response types (type names and field lists)
+    gen->>gen: Remove @goFragment + minify Document
+    opt generate.query.file specified
+        gen->>out: query_gen.go (response types + UnmarshalJSONFrom)
     end
-    opt generate.client.file 指定あり
-        gen->>out: client_gen.go（Vars 構造体 + Op 値）
+    opt generate.client.file specified
+        gen->>out: client_gen.go (Vars structs + Op values)
     end
 
-    run->>out: 出力の検査（Go として読めない出力があれば失敗にして前回の出力へ戻す）
-    run->>out: 出力の確定（内容が前回と同じ出力は前回のファイルを戻す / 退避を削除）
+    run->>out: Validate outputs (if any output is not valid Go, fail and restore previous outputs)
+    run->>out: Commit outputs (restore previous files for unchanged outputs / delete backups)
 ```
 
-### シーケンス図（ランタイム）
+### Sequence Diagram (Runtime)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor App as アプリ
+    actor App as App
     participant C as client.Client
     participant SC as SubscriptionClient
-    participant S as GraphQLサーバー
+    participant S as GraphQL server
 
-    Note over App,S: Query / Mutation … client.Client.Post（POST）/ Get（GET）
+    Note over App,S: Query / Mutation … client.Client.Post (POST) / Get (GET)
     App->>C: Post / Get(ctx, op, vars)
-    C->>C: vars を json/v2 でエンコード<br/>Upload があれば multipart に切替
-    C->>S: HTTP リクエスト（query / variables / operationName）
-    S-->>C: data + errors（gzip 対応）
-    C->>C: レスポンスを解析し *Res に UnmarshalJSONFrom
-    C-->>App: *Res, error（NetworkError / GqlErrors）
+    C->>C: Encode vars with json/v2<br/>switch to multipart if there is an Upload
+    C->>S: HTTP request (query / variables / operationName)
+    S-->>C: data + errors (gzip supported)
+    C->>C: Parse the response and UnmarshalJSONFrom into *Res
+    C-->>App: *Res, error (NetworkError / GqlErrors)
 
-    Note over App,S: Subscription … SubscriptionClient.Subscribe（graphql-transport-ws）
-    App->>SC: Subscribe(ctx, op, vars) で iterator 取得
+    Note over App,S: Subscription … SubscriptionClient.Subscribe (graphql-transport-ws)
+    App->>SC: Get iterator with Subscribe(ctx, op, vars)
     SC->>S: WebSocket Dial
     SC->>S: connection_init
     S-->>SC: connection_ack
-    SC->>S: subscribe（query / variables）
-    loop イベントごと
-        S-->>SC: next（data）
+    SC->>S: subscribe (query / variables)
+    loop For each event
+        S-->>SC: next (data)
         SC-->>App: yield(*Res, error)
     end
     S-->>SC: complete
-    SC-->>App: イテレーション終了
+    SC-->>App: End of iteration
 ```
 
-### パッケージ構成
+### Package Structure
 
-| パッケージ | 役割 |
+| Package | Role |
 |---|---|
-| `main` | エントリポイント。上記フローの実行（`run.go`）、スキーマ読み込みと型の束縛（`schema.go`）、出力の退避・検査・確定（`output_backup.go`・`output_validate.go`）。スキーマ・束縛の結果・クエリは、各段階の戻り値として次の段階へ渡す |
-| `config` | 設定ファイルの読み込み・検証。`Config` は設定の値だけを持ち、スキーマやクエリなど読み込んだ結果は持たない。出力先（`PackageConfig`）のパッケージ名と import パスは、出力先のディレクトリから決める |
-| `introspection` | イントロスペクション結果から GraphQL スキーマ（AST）を構築。リモート取得（`LoadRemoteSchema`、`client` 再利用）も担う |
-| `queryparser` | クエリファイルの読み込み（`Load`）、パース・検証、オペレーション分割、使用型の収集 |
-| `codegen` | オペレーションと、レスポンスの型（型名・フィールド・選択の種類）の構築 |
-| `plugins` | コード生成の実行（`GenerateCode`）。modelgen → codegen → querygen → clientgen の順に呼ぶ |
-| `plugins/modelgen` | gqlgen modelgen のラップ（未使用型のフィルタリング） |
-| `plugins/querygen` | レスポンス型・UnmarshalJSONFrom / MarshalJSONTo・ドキュメント定数の生成 |
-| `plugins/clientgen` | 型付き Operation 値の生成 |
-| `internal/typebind` | 束縛先の Go パッケージの読み込みと、束縛先の Go 型の解決 |
-| `internal/gosrc` | 生成する Go のソースを書くための道具。GraphQL の名前から Go の名前への変換（`ToGo`）、生成するファイルの import の管理（`Imports`）、整形と書き出し（`WriteFile`） |
-| `client` | ランタイムの HTTP クライアント |
+| `main` | Entry point. Runs the flow above (`run.go`), loads the schema and binds types (`schema.go`), and backs up, validates, and commits outputs (`output_backup.go` and `output_validate.go`). The schema, binding results, and queries are passed to the next stage as the return values of each stage |
+| `config` | Loads and validates the configuration file. `Config` holds only configuration values, not loaded results such as the schema or queries. The package name and import path of each output (`PackageConfig`) are determined from the output directory |
+| `introspection` | Builds a GraphQL schema (AST) from introspection results. Also handles remote fetching (`LoadRemoteSchema`, reusing `client`) |
+| `queryparser` | Loads query files (`Load`), parses and validates them, splits them per operation, and collects used types |
+| `codegen` | Builds operations and response types (type names, fields, and selection kinds) |
+| `plugins` | Runs code generation (`GenerateCode`). Calls modelgen → codegen → querygen → clientgen in that order |
+| `plugins/modelgen` | Wrapper around gqlgen modelgen (filtering unused types) |
+| `plugins/querygen` | Generates response types, UnmarshalJSONFrom / MarshalJSONTo, and document constants |
+| `plugins/clientgen` | Generates typed Operation values |
+| `internal/typebind` | Loads the Go packages used as binding targets and resolves the bound Go types |
+| `internal/gosrc` | Tools for writing generated Go source. Converts GraphQL names to Go names (`ToGo`), manages imports of generated files (`Imports`), and formats and writes files (`WriteFile`) |
+| `client` | Runtime HTTP client |
 
-### コードの読み方
+### How to Read the Code
 
-gqlgenc のコードを初めて読むときは、出力から入力へさかのぼる順に読むと、各パッケージが何のためにあるかを追いやすくなります。
+When reading the gqlgenc code for the first time, reading backward from output to input makes it easier to follow what each package is for.
 
-1. **入力と出力を見比べる**（`testdata/integration/basic/`）: 設定（`.gqlgenc.yml`）・スキーマ（`schema/schema.graphql`）・クエリ（`query/query.graphql`）が入力で、`domain/query_gen.go` と `query/client_gen.go` が出力です。`run_test.go` の `Test_IntegrationTest_*` は、このディレクトリで生成を実行し、出力を `want/*.txt` と比べ、生成したクライアントでテスト用のサーバーを呼びます。`testdata/integration/` の他のディレクトリは、ディレクトリ名の機能やエラーを 1 つずつ扱います
-2. **出力を書くコードを読む**（`plugins/clientgen`・`plugins/querygen`）: `client_gen.go` の Vars 構造体と Operation 値は `plugins/clientgen/template.tmpl` が書きます。`query_gen.go` のドキュメント定数は `plugins/querygen/template.tmpl` が書き、レスポンス型の宣言とメソッドは `plugins/querygen/code_generator.go` の `genCode` が書きます（型の宣言は `writeTypeDecl`、`UnmarshalJSONFrom` は `writeUnmarshalMethod`、`MarshalJSONTo` は `writeMarshalMethod`、getter は `writeGetter`）。テンプレートは 2 つとも短く、分岐の多いレスポンス型は Go のコードで組み立てます
-3. **出力の元になるデータを読む**（`codegen`）: 手順 2 のコードが読むのは、`codegen.Operation`（`operation.go`）と `codegen.ResponseType`・`codegen.Field`（`gotype.go`）です。`GoTypeGenerator.CreateResponseTypes` がクエリの選択をたどり、`newField` が選択の種類（`Scalar`・`Object`・`FragmentSpread`・`InlineFragment`）と Go の型を決めます。型名とフィールドの Go 型の決め方を知りたいときは、ここを読みます
-4. **全体の流れを読む**（`run.go`・`plugins/plugins.go`）: `run.go` の `generateOutputs` が、上の「アーキテクチャと処理フロー」の 3〜8 を順に呼びます。`plugins.GenerateCode` は、modelgen → codegen → querygen → clientgen の順に呼びます
-5. **生成したコードが呼ぶランタイムを読む**（`client`）: `client/operation.go` の `Post`・`Get` から、リクエストの組み立て（`request.go`・`multipart_request.go`）とレスポンスの解析（`response.go`）へ進みます。Subscription は `subscription.go`、フラグメントを含む型の `MarshalJSONTo` が呼ぶ `MergeJSONObject` は `merge.go` にあります。使い方は `client/example_test.go` と `client/example_option_test.go` の Example にまとめてあり、`go test` が出力を確かめます
+1. **Compare input and output** (`testdata/integration/basic/`): The configuration (`.gqlgenc.yml`), schema (`schema/schema.graphql`), and queries (`query/query.graphql`) are the input, and `domain/query_gen.go` and `query/client_gen.go` are the output. `Test_IntegrationTest_*` in `run_test.go` runs generation in this directory, compares the output with `want/*.txt`, and calls a test server with the generated client. The other directories under `testdata/integration/` each cover one feature or error named by the directory
+2. **Read the code that writes the output** (`plugins/clientgen` and `plugins/querygen`): `plugins/clientgen/template.tmpl` writes the Vars structs and Operation values in `client_gen.go`. `plugins/querygen/template.tmpl` writes the document constants in `query_gen.go`, and `genCode` in `plugins/querygen/code_generator.go` writes the response type declarations and methods (`writeTypeDecl` for type declarations, `writeUnmarshalMethod` for `UnmarshalJSONFrom`, `writeMarshalMethod` for `MarshalJSONTo`, and `writeGetter` for getters). Both templates are short, and Go code builds the response types, which have many branches
+3. **Read the data the output is based on** (`codegen`): The code in step 2 reads `codegen.Operation` (`operation.go`) and `codegen.ResponseType` / `codegen.Field` (`gotype.go`). `GoTypeGenerator.CreateResponseTypes` walks the query selections, and `newField` determines the selection kind (`Scalar`, `Object`, `FragmentSpread`, `InlineFragment`) and the Go type. Read this to learn how type names and the Go types of fields are determined
+4. **Read the overall flow** (`run.go` and `plugins/plugins.go`): `generateOutputs` in `run.go` calls steps 3–8 of "Architecture and Processing Flow" above in order. `plugins.GenerateCode` calls modelgen → codegen → querygen → clientgen in that order
+5. **Read the runtime that the generated code calls** (`client`): From `Post` and `Get` in `client/operation.go`, go on to request building (`request.go` and `multipart_request.go`) and response parsing (`response.go`). Subscription is in `subscription.go`, and `MergeJSONObject`, which `MarshalJSONTo` of types with fragments calls, is in `merge.go`. Usage is collected in the Examples in `client/example_test.go` and `client/example_option_test.go`, and `go test` checks their output
 
-生成するコードを変えるときに見る場所は次のとおりです。
+Where to look when changing the generated code:
 
-| 変えたいもの | 見る場所 |
+| What to change | Where to look |
 |---|---|
-| Vars 構造体・Operation 値の形 | `plugins/clientgen/template.tmpl` |
-| レスポンス型の宣言・デコード・エンコード・getter | `plugins/querygen/code_generator.go` |
-| レスポンス型の型名、フィールドの Go 型、束縛した型の使い方 | `codegen/gotype.go` |
-| オペレーションの変数の型、サーバーへ送る Document | `codegen/operation.go` |
-| 生成するファイルの import・整形・書き出し | `internal/gosrc` |
-| 設定のキーとバリデーション | `config` |
-| リクエストの形式とレスポンスの解析 | `client` |
+| Shape of Vars structs and Operation values | `plugins/clientgen/template.tmpl` |
+| Declarations, decoding, encoding, and getters of response types | `plugins/querygen/code_generator.go` |
+| Type names of response types, Go types of fields, use of bound types | `codegen/gotype.go` |
+| Types of operation variables, Document sent to the server | `codegen/operation.go` |
+| Imports, formatting, and writing of generated files | `internal/gosrc` |
+| Configuration keys and validation | `config` |
+| Request format and response parsing | `client` |
 
-各パッケージのテストは、ケース名に期待する振る舞いを日本語で書いたテーブル駆動テストです。関数の仕様を知りたいときは、同じパッケージの `*_test.go` のケース名を先に読むと早く分かります。
+The tests in each package are table-driven tests whose case names describe the expected behavior in Japanese. To learn a function's specification, reading the case names in the `*_test.go` files of the same package first is the fastest way.
 
-## 開発
+## Development
 
 ```shell
 make build # go build ./...
 make test  # go test ./...
 make lint  # golangci-lint run
 make fmt   # golangci-lint fmt
-make bench # gqlgenc コマンド全体の所要時間を測る
+make bench # Measure the total time of the gqlgenc command
 ```
 
-### パフォーマンスの計測
+### Measuring Performance
 
-自分のプロジェクトで gqlgenc の遅さを調べるときは、計測のフラグを付けて実行します。どのフラグも生成の結果は変えません。
+To investigate why gqlgenc is slow in your own project, run it with the measurement flags. None of the flags change the generated result.
 
 ```shell
-gqlgenc -timing                    # 段階ごとの所要時間を標準エラーへ書く
-gqlgenc -cpuprofile cpu.out        # CPU プロファイル (go tool pprof -http=: cpu.out)
-gqlgenc -memprofile mem.out        # メモリの割り当てのプロファイル (go tool pprof -sample_index=alloc_space mem.out)
-gqlgenc -trace trace.out           # 実行トレース (go tool trace trace.out。段階は User-defined regions に出る)
+gqlgenc -timing                    # Write the time of each stage to standard error
+gqlgenc -cpuprofile cpu.out        # CPU profile (go tool pprof -http=: cpu.out)
+gqlgenc -memprofile mem.out        # Memory allocation profile (go tool pprof -sample_index=alloc_space mem.out)
+gqlgenc -trace trace.out           # Execution trace (go tool trace trace.out; stages appear under User-defined regions)
 ```
 
-`-timing` の表は、段階ごとに開始時刻・所要時間・全体に占める割合を出します。入れ子の段階（`bindTypes/gqlgen.Init` など）は字下げして並べます。`go list` を待つ時間は CPU プロファイルに出ないため、CPU プロファイルの合計より `-timing` の所要時間が長い段階は、サブプロセスか別の goroutine を待っています。
+The `-timing` table shows the start time, duration, and share of the total for each stage. Nested stages (such as `bindTypes/gqlgen.Init`) are indented. Time spent waiting for `go list` does not appear in the CPU profile, so a stage whose `-timing` duration is longer than its CPU profile total is waiting on a subprocess or another goroutine.
 
-gqlgenc 自体の変更で速さがどう変わるかは、`run_bench_test.go` の `BenchmarkRun` で比べます。合成のスキーマとクエリを `testdata/bench/<規模>/`（git の管理外）に書いて生成を実行し、段階ごとの所要時間を `<段階>-ms/op` の指標として出します。
+To compare how a change to gqlgenc itself affects speed, use `BenchmarkRun` in `run_bench_test.go`. It writes a synthetic schema and queries to `testdata/bench/<size>/` (not tracked by git), runs generation, and reports the time of each stage as the `<stage>-ms/op` metric.
 
-| 規模 | オブジェクト型 | クエリ | 備考 |
+| Size | Object types | Queries | Notes |
 |---|---:|---:|---|
 | `small` | 100 | 20 | |
 | `medium` | 1,000 | 200 | |
@@ -780,101 +782,101 @@ go test -run '^$' -bench 'BenchmarkRun/medium' -benchtime 3x .
 go test -run '^$' -bench 'BenchmarkRun/large$' -benchtime 1x -cpuprofile cpu.out -memprofile mem.out -trace trace.out .
 ```
 
-所要時間は、同じマシンで動く他のプロセスの影響を受けます。変更の前後を比べるときは、同じ条件で数回流し、`benchstat` で比べてください。
+Durations are affected by other processes running on the same machine. When comparing before and after a change, run several times under the same conditions and compare with `benchstat`.
 
-## genqlient との比較
+## Comparison with genqlient
 
-[Khan/genqlient](https://github.com/Khan/genqlient) は gqlgenc と同じく Query First を採用した型安全な Go GraphQL クライアントジェネレータです。クエリをスキーマに対して検証して型付きのレスポンス型を生成する点、GraphQL エラーと HTTP エラーを `errors.As` で判別できる点、GraphQL エラー時にも部分データを返す点など、基本的な設計は共通しています。
+[Khan/genqlient](https://github.com/Khan/genqlient) is, like gqlgenc, a type-safe Go GraphQL client generator that takes a Query First approach. The basic design is shared: both validate queries against the schema and generate typed response types, both let you distinguish GraphQL errors and HTTP errors with `errors.As`, and both return partial data on GraphQL errors.
 
-主な違いは次のとおりです。
+The main differences are as follows.
 
-| 観点 | gqlgenc（このブランチ） | genqlient |
+| Aspect | gqlgenc (this branch) | genqlient |
 |---|---|---|
-| 基盤 | [gqlgen](https://github.com/99designs/gqlgen) ベース。modelgen・`graphql.Omittable`・Federation 対応をそのまま利用できる | 独自実装（gqlgen 非依存） |
-| スキーマの取得 | ローカル SDL またはイントロスペクション（`schema.endpoint`） | ローカル SDL のみ（イントロスペクションによる取得は[未対応](https://github.com/Khan/genqlient/issues/4)） |
-| JSON 処理 | `encoding/json/v2`（Go 1.27 以上） | `encoding/json`（v1） |
-| 実行 API | 型付き variables 構造体と `client.Operation[Kind, Vars, Res]` 値を生成し、ジェネリックな `Post` / `Get` / `Subscribe` メソッドで実行する。全オペレーション横断のミドルウェアを `client.Operation` を受けるジェネリック関数として書ける | オペレーションごとに Go 関数（例: `GetUser(ctx, client, ...) (*getUserResponse, error)`）を生成し、variables は関数引数として渡す |
-| interface / union | Go interface を生成しない。インラインフラグメントを型条件名のポインタフィールド（`親型名_型条件` の名前付き型）として生成し、レスポンスの `__typename` でデコードする（`__typename` はクエリに無くても自動注入する） | GraphQL interface に対応する Go interface と具象型ごとの実装を生成し、共有フィールドには getter でアクセスする |
-| フラグメント | 常に公開の独立型として生成し、名前付きフィールド（`json:"-"`）として保持する（埋め込みによる曖昧昇格を避けるため。`t.<フラグメント名>.<フィールド>` でアクセス） | フラグメントごとに型を生成して埋め込む。`flatten` ディレクティブで中間型を省略できる |
-| null / undefined の区別 | gqlgen の `graphql.Omittable[T]` と json/v2 の `omitzero` | `optional: value / pointer / generic` 設定と `@genqlient(pointer: true, omitempty: true)` ディレクティブ |
-| 生成のカスタマイズ | 設定より規約。オプションは最小限で、型のバインドは `bind`（type / package）/ `@goField` を利用する | `@genqlient` コメントディレクティブ（`pointer` / `alias` / `typename` / `flatten` / `struct` / `bind` / `for` など）と YAML オプション（`casing` / `context_type` / `client_getter` など）で細かく制御できる |
-| カスタムスカラー | `bind.type` バインド | `bindings` / `package_bindings` |
-| ファイルアップロード | `graphql.Upload` を含む variables を自動で multipart リクエストにする（[graphql-multipart-request-spec](https://github.com/jaydenseric/graphql-multipart-request-spec)） | 非対応 |
-| 操作種別の型安全 | オペレーションの種別（query / mutation / subscription）を `client.Operation` の `Kind` 型パラメータに埋め込み、`Get` は query のみ・`Post` は query / mutation・`Subscribe` は subscription のみをコンパイル時に強制する（GET で mutation を実行できないという GraphQL 仕様違反を型で防ぐ） | 操作種別による実行メソッドの区別はない。GET は `NewClientUsingGet` でクライアント単位に適用し、種別のコンパイル時チェックはない |
-| subscription | WebSocket（`graphql-transport-ws`）で対応。`Subscribe` メソッドが `iter.Seq2[*Res, error]` を返す | WebSocket（`graphql-transport-ws` ほか）で対応 |
-| HTTP | POST（`Post`）と GET（`Get`、query のみ）。`Accept` ヘッダーで `application/graphql-response+json` をネゴシエーションし、gzip レスポンスを透過的に展開する | POST と GET（`NewClientUsingGet`）。`application/json` のみ |
+| Foundation | Based on [gqlgen](https://github.com/99designs/gqlgen). You can use modelgen, `graphql.Omittable`, and Federation support as is | Its own implementation (independent of gqlgen) |
+| Schema source | Local SDL or introspection (`schema.endpoint`) | Local SDL only (fetching via introspection is [not supported](https://github.com/Khan/genqlient/issues/4)) |
+| JSON handling | `encoding/json/v2` (Go 1.27 or later) | `encoding/json` (v1) |
+| Execution API | Generates typed variables structs and `client.Operation[Kind, Vars, Res]` values, and executes them with the generic `Post` / `Get` / `Subscribe` methods. You can write middleware across all operations as a generic function that takes a `client.Operation` | Generates a Go function per operation (for example, `GetUser(ctx, client, ...) (*getUserResponse, error)`), and variables are passed as function arguments |
+| interface / union | Does not generate Go interfaces. Generates inline fragments as pointer fields named after the type condition (named types `ParentTypeName_TypeCondition`), and decodes them by the response's `__typename` (`__typename` is injected automatically even if the query lacks it) | Generates a Go interface for each GraphQL interface and an implementation for each concrete type; shared fields are accessed through getters |
+| Fragments | Always generated as exported standalone types and held as named fields (`json:"-"`) (to avoid ambiguous promotion through embedding; access with `t.<FragmentName>.<Field>`) | Generates a type per fragment and embeds it. The `flatten` directive can omit the intermediate type |
+| Distinguishing null / undefined | gqlgen's `graphql.Omittable[T]` and json/v2's `omitzero` | The `optional: value / pointer / generic` setting and the `@genqlient(pointer: true, omitempty: true)` directive |
+| Customizing generation | Convention over configuration. Options are minimal; type binding uses `bind` (type / package) / `@goField` | Fine-grained control with `@genqlient` comment directives (`pointer` / `alias` / `typename` / `flatten` / `struct` / `bind` / `for`, etc.) and YAML options (`casing` / `context_type` / `client_getter`, etc.) |
+| Custom scalars | `bind.type` binding | `bindings` / `package_bindings` |
+| File upload | Automatically turns variables containing `graphql.Upload` into a multipart request ([graphql-multipart-request-spec](https://github.com/jaydenseric/graphql-multipart-request-spec)) | Not supported |
+| Type safety of operation kinds | Embeds the operation kind (query / mutation / subscription) in the `Kind` type parameter of `client.Operation`, and enforces at compile time that `Get` accepts only queries, `Post` accepts queries / mutations, and `Subscribe` accepts only subscriptions (the types prevent the GraphQL specification violation of executing a mutation over GET) | No distinction of execution methods by operation kind. GET is applied per client with `NewClientUsingGet`, and there is no compile-time check of the kind |
+| subscription | Supported over WebSocket (`graphql-transport-ws`). The `Subscribe` method returns `iter.Seq2[*Res, error]` | Supported over WebSocket (`graphql-transport-ws` and others) |
+| HTTP | POST (`Post`) and GET (`Get`, queries only). Negotiates `application/graphql-response+json` with the `Accept` header and transparently decompresses gzip responses | POST and GET (`NewClientUsingGet`). `application/json` only |
 
-### gqlgenc の強み
+### Strengths of gqlgenc
 
-- **gqlgen サーバーとの統合**: サーバーを gqlgen で実装しているなら、モデル・スキーマ・`graphql.Omittable`・カスタムスカラーのバインドをサーバーとクライアントで共有できる。型を二重に定義する必要がなく、`autobind` でサーバー側の Go 型をそのまま使える
-- **スキーマ取得の柔軟性**: ローカル SDL に加えてイントロスペクションでのスキーマ取得に対応する（genqlient はローカル SDL のみ）
-- **ファイルアップロード**: `graphql.Upload` を含む variables を自動で multipart 化する。ネストした input やリスト内の Upload も検出する（genqlient は非対応）
-- **操作種別の型安全**: `Get` / `Post` / `Subscribe` と操作種別の不一致をコンパイル時に検出する
-- **性能**: json/v2 のストリーミングデコードで、レスポンスを中間バッファや汎用リフレクションデコーダなしに型へ展開する
+- **Integration with gqlgen servers**: If your server is implemented with gqlgen, the server and client can share models, the schema, `graphql.Omittable`, and custom scalar bindings. You do not need to define types twice, and `autobind` lets you use the server-side Go types as is
+- **Flexible schema sources**: Supports fetching the schema via introspection in addition to local SDL (genqlient supports only local SDL)
+- **File upload**: Automatically turns variables containing `graphql.Upload` into multipart. It also detects Uploads in nested inputs and lists (genqlient does not support this)
+- **Type safety of operation kinds**: Detects mismatches between `Get` / `Post` / `Subscribe` and the operation kind at compile time
+- **Performance**: json/v2 streaming decoding expands responses into types without intermediate buffers or a generic reflection decoder
 
-### gqlgenc の弱み
+### Weaknesses of gqlgenc
 
-- **最先端の Go 機能への依存**: Go 1.27（json/v2・generic methods）を前提とする。安定版の Go で動かす必要があるプロダクション環境では採用ハードルが高い。genqlient は安定版の Go と `encoding/json`（v1）で動く
-- **成熟度**: gqlgenc のこのブランチは pre-release（`v1.0.0-alpha1`）。genqlient は広く使われ安定している
-- **生成コードの制御の細かさ**: gqlgenc は「設定より規約」で、生成コードの形を細かく制御する手段は `bind`（type / package）/ `@goField` に限られる。genqlient は `@genqlient` ディレクティブ（`pointer` / `alias` / `flatten` / `struct` / `bind` / `for` / `typename`）でフィールド単位に nullability や中間型の省略などを制御できる
-- **gqlgen への依存**: サーバーが gqlgen でない（別言語・別フレームワークの）プロジェクトでは、gqlgen の設定形式・概念を理解する必要があり、依存が純粋なオーバーヘッドになる。genqlient は gqlgen 非依存で単体完結する
-- **interface の扱い**: genqlient は GraphQL interface に対応する Go interface と getter を生成し、共通フィールドを型スイッチなしで汎用的に読める。gqlgenc のレスポンス型はラッパー構造体方式で、ケースによっては `__typename` による分岐が必要
+- **Dependence on cutting-edge Go features**: Requires Go 1.27 (json/v2 and generic methods). The barrier to adoption is high in production environments that must run on a stable Go release. genqlient runs on stable Go and `encoding/json` (v1)
+- **Maturity**: This branch of gqlgenc is a pre-release (`v1.0.0-alpha1`). genqlient is widely used and stable
+- **Granularity of control over generated code**: gqlgenc follows "convention over configuration", and the means of finely controlling the shape of generated code are limited to `bind` (type / package) / `@goField`. genqlient can control nullability, omission of intermediate types, and so on per field with `@genqlient` directives (`pointer` / `alias` / `flatten` / `struct` / `bind` / `for` / `typename`)
+- **Dependence on gqlgen**: In projects whose server is not gqlgen (another language or framework), you need to understand gqlgen's configuration format and concepts, and the dependency is pure overhead. genqlient is independent of gqlgen and self-contained
+- **Handling of interfaces**: genqlient generates Go interfaces and getters for GraphQL interfaces, so you can read common fields generically without a type switch. gqlgenc's response types use wrapper structs, and some cases require branching on `__typename`
 
-### 選択の指針
+### Choosing Between Them
 
-- **gqlgenc が向くケース**: サーバーを gqlgen で実装していて型定義を共有したい / 最新の Go を使える / イントロスペクションやファイルアップロードが必要
-- **genqlient が向くケース**: 安定版の Go で動かす必要がある / サーバーが gqlgen ではない / 生成コードをディレクティブで細かく制御したい / 実績のある安定したツールを使いたい
+- **When gqlgenc fits**: Your server is implemented with gqlgen and you want to share type definitions / you can use the latest Go / you need introspection or file upload
+- **When genqlient fits**: You must run on stable Go / your server is not gqlgen / you want fine-grained control over generated code with directives / you want a proven, stable tool
 
-### genqlient の設定・ディレクティブとの対応
+### Mapping genqlient Settings and Directives
 
-genqlient の設定オプションや `@genqlient` ディレクティブを、gqlgenc でどう実現するかの対応表です。gqlgenc は「設定より規約」のため、genqlient のクエリ単位の細かい制御には同等の手段がないものもあります。
+This table shows how to achieve genqlient's configuration options and `@genqlient` directives in gqlgenc. Because gqlgenc follows "convention over configuration", some of genqlient's fine-grained per-query controls have no equivalent.
 
-#### 全体設定（genqlient.yaml ↔ .gqlgenc.yml）
+#### Global Settings (genqlient.yaml ↔ .gqlgenc.yml)
 
-| genqlient | 役割 | gqlgenc での実現 |
+| genqlient | Role | How to achieve it in gqlgenc |
 |---|---|---|
-| `schema` | スキーマファイル | `schema.files`（ローカル SDL）/ `schema.endpoint`（イントロスペクション） |
-| `operations` | クエリファイル | `query.files` |
-| `generated` / `package` | 生成先・パッケージ名 | `generate.query.file` + `generate.client.file`（レスポンス型とクライアントで分割）。package はファイルのディレクトリ名から導出 |
-| `bindings`（型→Go 型） | スカラー/型を Go 型にバインド | `bind.type.named`（`型名: { model: ... }`） |
-| `package_bindings` | パッケージ内の同名型を一括バインド | クエリのフラグメントは `bind.fragment.packages`、サーバーモデルは `bind.type.packages`（いずれもパッケージのリスト） |
-| `bindings.marshaler` / `unmarshaler` | スカラーの変換関数を指定 | バインド先の Go 型に `MarshalJSON` / `UnmarshalJSON` を実装する |
-| `optional: pointer` | nullable を `*T` にする | レスポンスの nullable フィールドは既定で `*T`（設定不要） |
-| `optional: generic` | undefined / null / 値 の区別 | input は `graphql.Omittable[T]`（gqlgenc が内部で常に有効化） |
-| `optional: value`（既定） | nullable をゼロ値で扱う | 非対応（gqlgenc は nullable を `*T` にする） |
-| `use_struct_references` | ネスト構造体をポインタに | 非対応（gqlgenc は内部で `struct_fields_always_pointers` を `false` に固定） |
-| `casing`（enum 値の命名） | enum 値の Go 名の大小変換 | gqlgen modelgen が処理（個別設定なし） |
-| `context_type` | `ctx` 引数の型を差し替え | 非対応（`context.Context` 固定） |
-| `client_getter` | クライアント取得関数を差し込む | 非対応（`Post` / `Get` / `Subscribe` にクライアントを明示的に渡す設計） |
+| `schema` | Schema files | `schema.files` (local SDL) / `schema.endpoint` (introspection) |
+| `operations` | Query files | `query.files` |
+| `generated` / `package` | Output path and package name | `generate.query.file` + `generate.client.file` (split into response types and client). The package is derived from the file's directory name |
+| `bindings` (type → Go type) | Bind scalars/types to Go types | `bind.type.named` (`TypeName: { model: ... }`) |
+| `package_bindings` | Bind all same-named types in a package at once | `bind.fragment.packages` for query fragments, `bind.type.packages` for server models (both are lists of packages) |
+| `bindings.marshaler` / `unmarshaler` | Specify conversion functions for scalars | Implement `MarshalJSON` / `UnmarshalJSON` on the bound Go type |
+| `optional: pointer` | Make nullables `*T` | Nullable response fields are `*T` by default (no configuration needed) |
+| `optional: generic` | Distinguish undefined / null / value | Inputs are `graphql.Omittable[T]` (gqlgenc always enables this internally) |
+| `optional: value` (default) | Treat nullables as zero values | Not supported (gqlgenc makes nullables `*T`) |
+| `use_struct_references` | Make nested structs pointers | Not supported (gqlgenc internally fixes `struct_fields_always_pointers` to `false`) |
+| `casing` (enum value naming) | Case conversion of Go names for enum values | Handled by gqlgen modelgen (no individual setting) |
+| `context_type` | Replace the type of the `ctx` argument | Not supported (fixed to `context.Context`) |
+| `client_getter` | Inject a function that obtains the client | Not supported (the design passes the client explicitly to `Post` / `Get` / `Subscribe`) |
 
-#### フィールド単位の制御（@genqlient ディレクティブ ↔ gqlgenc）
+#### Per-Field Control (@genqlient Directives ↔ gqlgenc)
 
-| genqlient ディレクティブ | 役割 | gqlgenc での実現 |
+| genqlient directive | Role | How to achieve it in gqlgenc |
 |---|---|---|
-| `pointer: true` | フィールドを `*T`（nullable）に | スキーマ側 `@goField(omittable: true)` / `bind.type` の型指定。クエリ単位の指定は不可（スキーマ駆動） |
-| `omitempty: true` | json タグに omitempty | json/v2 の `omitzero`（gqlgenc が model の nullable フィールドに常に付与） |
-| `bind: "..."` | フィールド/フラグメントを特定 Go 型にバインド | スキーマ側は `@goField(type: "...")`、クエリ側はフラグメント定義/フィールドに `@goFragment(type: "...")` |
-| `alias: ...` | レスポンス型のフィールド名変更 | クエリで GraphQL の alias を使う（`foo: bar`） |
-| `flatten` | フラグメントの中間型を省略して埋め込み | フラグメントスプレッドは名前付きフィールドとして生成（`t.<フラグメント名>.<フィールド>` でアクセス）|
-| `struct: true` | 名前付き型でなく無名構造体を生成 | 非対応（生成方式は規約で固定） |
-| `typename: "..."` | 生成型の Go 名を指定 | 非対応（レスポンス型は常に公開で自動命名。型名を自分で決めたい部分は Fragment として定義する） |
-| `for: "Type.field"` | 型・フィールドを名指しで指定 | 非対応。スキーマの `@goField` で対象を指定する |
+| `pointer: true` | Make a field `*T` (nullable) | Schema-side `@goField(omittable: true)` / type specification in `bind.type`. Per-query specification is not possible (schema-driven) |
+| `omitempty: true` | omitempty in the json tag | json/v2's `omitzero` (gqlgenc always adds it to nullable fields of models) |
+| `bind: "..."` | Bind a field/fragment to a specific Go type | `@goField(type: "...")` on the schema side; on the query side, `@goFragment(type: "...")` on a fragment definition/field |
+| `alias: ...` | Rename a field of the response type | Use a GraphQL alias in the query (`foo: bar`) |
+| `flatten` | Omit the intermediate fragment type and embed | Fragment spreads are generated as named fields (access with `t.<FragmentName>.<Field>`)|
+| `struct: true` | Generate an anonymous struct instead of a named type | Not supported (the generation scheme is fixed by convention) |
+| `typename: "..."` | Specify the Go name of a generated type | Not supported (response types are always exported and named automatically; define a Fragment for parts whose type name you want to choose yourself) |
+| `for: "Type.field"` | Specify a type or field by name | Not supported. Specify the target with `@goField` in the schema |
 
-設計思想の違いがそのまま出ており、genqlient はクエリコメントの `@genqlient` ディレクティブでフィールド単位に生成コードの形を制御できるのに対し、gqlgenc はスキーマの `@goField` ディレクティブと `bind`（type / package）設定でスキーマ駆動に制御します。スカラー/型バインドと null/undefined の区別はほぼ1:1で対応しますが、`struct` / `typename` / `for` のようなクエリ単位の細かい制御には対応しません。
+The difference in design philosophy shows directly: genqlient controls the shape of generated code per field with `@genqlient` directives in query comments, while gqlgenc controls it in a schema-driven way with the schema's `@goField` directive and the `bind` (type / package) settings. Scalar/type binding and the null/undefined distinction map almost 1:1, but gqlgenc does not support fine-grained per-query controls such as `struct` / `typename` / `for`.
 
-### 生成コードの比較
+### Comparing Generated Code
 
-同じクエリ `query GetUser($id: ID!) { user(id: $id) { name email } }` に対する、両者の生成コードの違いです。
+The differences between the code each tool generates for the same query `query GetUser($id: ID!) { user(id: $id) { name email } }`.
 
-genqlient はオペレーションごとにトップレベル関数を生成し、variables を関数引数で受け取ります。
+genqlient generates a top-level function per operation and takes the variables as function arguments.
 
 ```go
-// 内部用の variables 構造体（非公開）
+// Internal variables struct (unexported)
 type __GetUserInput struct {
 	Id string `json:"id"`
 }
 
-// レスポンス型: パスを連結した命名（GetUser + User）
+// Response type: named by concatenating the path (GetUser + User)
 type GetUserUser struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -889,7 +891,7 @@ type GetUserResponse struct {
 
 func (v *GetUserResponse) GetUser() GetUserUser { return v.User }
 
-// オペレーションごとのトップレベル関数。クエリ文字列は関数内に埋め込み
+// Top-level function per operation. The query string is embedded in the function
 func GetUser(ctx context.Context, client graphql.Client, id string) (*GetUserResponse, error) {
 	req := &graphql.Request{
 		OpName:    "GetUser",
@@ -904,10 +906,10 @@ func GetUser(ctx context.Context, client graphql.Client, id string) (*GetUserRes
 }
 ```
 
-gqlgenc は公開の `Vars` 構造体と `Operation` 値を生成し、共通のジェネリックメソッドで実行します。
+gqlgenc generates an exported `Vars` struct and an `Operation` value, and executes them with a shared generic method.
 
 ```go
-// client_gen.go: 公開の Vars 構造体 + Operation 値（種別マーカー付き）
+// client_gen.go: exported Vars struct + Operation value (with a kind marker)
 type GetUserVars struct {
 	ID string `json:"id"`
 }
@@ -919,7 +921,7 @@ var GetUserOp = client.Operation[client.Query, GetUserVars, domain.GetUser]{
 ```
 
 ```go
-// query_gen.go: クエリ文字列は定数、レスポンス型はアンダースコア区切りの命名
+// query_gen.go: the query string is a constant, and response types use underscore-separated names
 const GetUserDocument = `query GetUser($id: ID!) { user(id: $id) { name email } }`
 
 type GetUser_User struct {
@@ -927,7 +929,7 @@ type GetUser_User struct {
 	Email string `json:"email"`
 }
 
-// getter は nil セーフ
+// Getters are nil-safe
 func (t *GetUser_User) GetName() string {
 	if t == nil {
 		t = &GetUser_User{}
@@ -941,21 +943,21 @@ type GetUser struct {
 ```
 
 ```go
-// 実行: Operation 値とジェネリックメソッド。variables は型付き構造体を直接渡す
+// Execution: an Operation value and a generic method. Pass the variables directly as a typed struct
 res, err := c.Post(ctx, query.GetUserOp, query.GetUserVars{ID: "1"})
 ```
 
-主な構造的な違いは次のとおりです。
+The main structural differences are as follows.
 
-| 観点 | genqlient | gqlgenc |
+| Aspect | genqlient | gqlgenc |
 |---|---|---|
-| エントリポイント | オペレーションごとのトップレベル関数 `GetUser(ctx, client, id)` | `<オペレーション名>Op` 値 + 共通のジェネリックメソッド `Post` / `Get` / `Subscribe` |
-| variables | 非公開 `__GetUserInput` + 関数引数で渡す | 公開 `<オペレーション名>Vars` 構造体を直接渡す |
-| クエリ文字列 | 関数内に埋め込み | `<オペレーション名>Document` 定数 |
-| レスポンス型の命名 | パス連結（`GetUserUser`）。常に公開 | アンダースコア区切り（`GetUser_User`）。常に公開 |
-| getter | プレーン（`return v.X`）。常に生成 | nil セーフ（`if t == nil { … }`）。`generate.query.getters: true` のときのみ生成（デフォルトは生成せず直接フィールドアクセス） |
-| デコード | `encoding/json`（v1）+ リフレクション | json/v2。フラグメント型は生成された `UnmarshalJSONFrom`、それ以外は既定デコード |
-| クライアント | `graphql.Client` インターフェース（`MakeRequest`）。モックしやすい | 具象 `*client.Client` をジェネリックメソッドに渡す（Transport 差し替えでテスト） |
-| 操作種別 | 関数名と返り値で表現（型制約なし） | `Operation` の `Kind` 型パラメータでコンパイル時に制約 |
+| Entry point | A top-level function per operation, `GetUser(ctx, client, id)` | `<OperationName>Op` value + shared generic methods `Post` / `Get` / `Subscribe` |
+| variables | Unexported `__GetUserInput` + passed as function arguments | Pass the exported `<OperationName>Vars` struct directly |
+| Query string | Embedded in the function | `<OperationName>Document` constant |
+| Naming of response types | Path concatenation (`GetUserUser`). Always exported | Underscore-separated (`GetUser_User`). Always exported |
+| getter | Plain (`return v.X`). Always generated | nil-safe (`if t == nil { … }`). Generated only with `generate.query.getters: true` (by default not generated; access fields directly) |
+| Decoding | `encoding/json` (v1) + reflection | json/v2. Generated `UnmarshalJSONFrom` for fragment types, default decoding otherwise |
+| Client | `graphql.Client` interface (`MakeRequest`). Easy to mock | Pass the concrete `*client.Client` to the generic methods (test by swapping the Transport) |
+| Operation kind | Expressed by function name and return value (no type constraint) | Constrained at compile time by the `Kind` type parameter of `Operation` |
 
-genqlient は「呼べばよい関数」が並ぶため発見しやすく、`graphql.Client` インターフェースで素直にモックできます。gqlgenc は `Operation` 値とジェネリックメソッドにより、操作種別の型安全・全オペレーション横断のミドルウェア・json/v2 による高速なデコードに寄せた設計です。getter は既定で生成せず、必要な場合だけ `generate.query.getters: true` で nil セーフな getter を生成します（gqlgenc は getter を interface 満足には使わないため、既定ではフィールド直接アクセスで十分）。
+With genqlient, the "functions you just call" are lined up, which makes them easy to discover, and the `graphql.Client` interface makes mocking straightforward. gqlgenc's design leans, through `Operation` values and generic methods, toward type safety of operation kinds, middleware across all operations, and fast decoding with json/v2. By default it does not generate getters; only when needed, `generate.query.getters: true` generates nil-safe getters (gqlgenc does not use getters to satisfy interfaces, so direct field access is enough by default).
