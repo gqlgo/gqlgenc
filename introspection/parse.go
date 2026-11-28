@@ -10,15 +10,15 @@ import (
 	astparser "github.com/vektah/gqlparser/v2/parser"
 )
 
-// errIntrospectionTypeTooDeep は、introspection パースで唯一「仕様違反の応答ではなく valid な
-// スキーマ」が原因で起きる panic の sentinel。型の list/non-null 入れ子が introspection クエリの
-// ofType 深さ (7) を超えると getType が OfType=nil に当たる。SchemaFromIntrospection はこれを
-// エラーに変換する。仕様から外れた応答 (kind 不一致・型欠落・null の要素) は、組み立てる前に
-// validateIntrospection がエラーにする。
+// errIntrospectionTypeTooDeep is the sentinel for the only panic in introspection parsing that is caused by "a
+// valid schema rather than a response violating the specification". When a type's list/non-null nesting exceeds
+// the ofType depth of the introspection query (7), getType hits OfType=nil. SchemaFromIntrospection converts it to
+// an error. Responses that deviate from the specification (kind mismatches, missing types, null elements) are
+// rejected by validateIntrospection before building.
 var errIntrospectionTypeTooDeep = errors.New("type nested deeper than the introspection query's ofType depth (7); use a local schema (schema.files) instead of endpoint introspection for deeply nested list/non-null types")
 
 func SchemaFromIntrospection(url string, query Query) (*ast.SchemaDocument, error) {
-	// サーバーの応答は信頼できないため、組み立てを続けられない応答は panic させずにエラーにする。
+	// The server's response cannot be trusted, so a response from which building cannot proceed is an error, not a panic.
 	if err := validateIntrospection(query); err != nil {
 		return nil, fmt.Errorf("introspection schema parse failed: %w", err)
 	}
@@ -131,7 +131,7 @@ func (p parser) parseDirectiveDefinition(directiveValue *DirectiveType) *ast.Dir
 		Name:        directiveValue.Name,
 		Arguments:   args,
 		Locations:   locations,
-		// repeatable を落とすと、同じ位置に2回書いたディレクティブを持つクエリが検証で弾かれる
+		// Dropping repeatable would make validation reject queries that use a directive twice at the same location.
 		IsRepeatable: directiveValue.IsRepeatable,
 		Position:     p.sharedPosition,
 	}
@@ -171,7 +171,7 @@ func (p parser) parseInputObjectFields(typeVale *FullType) ast.FieldList {
 		fieldDefinition := &ast.FieldDefinition{
 			Description: pointerString(field.Description),
 			Name:        field.Name,
-			// 既定値を落とすと、既定値を持つ必須の input フィールドを省いたクエリが検証で弾かれる
+			// Dropping the default value would make validation reject queries that omit a required input field with a default value.
 			DefaultValue: p.buildDefaultValue(field.DefaultValue, typ),
 			Type:         typ,
 			Position:     p.sharedPosition,
@@ -218,7 +218,7 @@ func (p parser) parseInputObjectTypeDefinition(typeVale *FullType) *ast.Definiti
 	}
 }
 
-// interfaceNames は type が実装するインターフェース名の一覧を返す。
+// interfaceNames returns the names of the interfaces the type implements.
 func interfaceNames(typeVale *FullType) []string {
 	interfaces := make([]string, 0, len(typeVale.Interfaces))
 	for _, intf := range typeVale.Interfaces {
@@ -311,15 +311,15 @@ func (p parser) buildInputValue(input *InputValue) *ast.ArgumentDefinition {
 	}
 }
 
-// buildDefaultValue は、引数または input フィールドの既定値を組み立てる。
+// buildDefaultValue builds the default value of an argument or input field.
 //
-// サーバーは既定値を GraphQL のリテラル (`"text"`・`[A, B]`・`{min: 1}`) の文字列で返す。
-// リテラルとして解釈することで、文字列は引用符を外した値になり、リストは要素を、オブジェクトは
-// フィールドを保つ。リテラルとして解釈できない値は、書かれたまま typ の種類の値として残す。
+// The server returns a default value as a string holding a GraphQL literal (`"text"`, `[A, B]`, `{min: 1}`).
+// Parsing it as a literal turns a string into the unquoted value and keeps the elements of lists and the fields of
+// objects. A value that cannot be parsed as a literal is kept as written, as a value of typ's kind.
 //
-// 事前条件: typ はスキーマにある型を指す。
-// 事後条件: defaultValue が nil なら nil を返す。返す値の Position は、入れ子の値も含めて
-// スキーマの Position になる。
+// Precondition: typ refers to a type in the schema.
+// Postcondition: if defaultValue is nil, it returns nil. The Position of the returned value, including nested
+// values, is the schema's Position.
 func (p parser) buildDefaultValue(defaultValue *string, typ *ast.Type) *ast.Value {
 	if defaultValue == nil {
 		return nil
@@ -327,9 +327,9 @@ func (p parser) buildDefaultValue(defaultValue *string, typ *ast.Type) *ast.Valu
 
 	value, err := parseValueLiteral(*defaultValue)
 	if err != nil {
-		// gqlparser を使うサーバー (gqlgen) は、文字列の既定値を strconv.Quote で書き出す。制御文字は
-		// GraphQL に無い Go のエスケープ (\x00・\a・\v・\U0001F600) になり、リテラルとして解釈できない。
-		// Go の文字列のリテラルとして読めれば、その値の文字列にする。
+		// Servers using gqlparser (gqlgen) write string default values with strconv.Quote. Control characters
+		// become Go escapes that GraphQL lacks (\x00, \a, \v, \U0001F600) and cannot be parsed as a literal.
+		// If it can be read as a Go string literal, use that string value.
 		if unquoted, unquoteErr := strconv.Unquote(*defaultValue); unquoteErr == nil && strings.HasPrefix(*defaultValue, `"`) {
 			return &ast.Value{
 				Raw:      unquoted,
@@ -350,8 +350,8 @@ func (p parser) buildDefaultValue(defaultValue *string, typ *ast.Type) *ast.Valu
 	return value
 }
 
-// setPosition は、value とその入れ子の値の Position をスキーマの Position にする。
-// parseValueLiteral が返す値は、解釈のために作った一時的なソースを指しているためである。
+// setPosition sets the Position of value and its nested values to the schema's Position, because the values
+// returned by parseValueLiteral point to a temporary source created for parsing.
 func (p parser) setPosition(value *ast.Value) {
 	value.Position = p.sharedPosition
 
@@ -361,10 +361,10 @@ func (p parser) setPosition(value *ast.Value) {
 	}
 }
 
-// parseValueLiteral は GraphQL の値のリテラルを解釈する。literal が 1 つの値でなければエラーを返す。
+// parseValueLiteral parses a GraphQL value literal. It returns an error if literal is not exactly one value.
 func parseValueLiteral(literal string) (*ast.Value, error) {
-	// 値はドキュメントの一部としてしか解釈できないため、フィールドの引数として包む。
-	// 改行は、literal が行コメントで終わっていても閉じ括弧を読めるようにするため。
+	// A value can only be parsed as part of a document, so wrap it as a field argument.
+	// The newline lets the closing parenthesis be read even if literal ends with a line comment.
 	document, err := astparser.ParseQuery(&ast.Source{Input: "{field(argument: " + literal + "\n)}"})
 	if err != nil {
 		return nil, fmt.Errorf("parse value literal %q: %w", literal, err)
@@ -407,9 +407,9 @@ func (p parser) getType(typeRef *TypeRef) *ast.Type {
 	return ast.NamedType(pointerString(typeRef.Name), p.sharedPosition)
 }
 
-// buildDeprecatedDirective は、スキーマの要素 (フィールド・引数・input フィールド・enum の値) の
-// @deprecated を組み立てる。isDeprecated が false なら nil を返す。location は、その要素に
-// ディレクティブを書く位置を表す。
+// buildDeprecatedDirective builds the @deprecated directive of a schema element (field, argument, input field,
+// enum value). It returns nil if isDeprecated is false. location is the location at which the directive is
+// written on that element.
 func (p parser) buildDeprecatedDirective(isDeprecated bool, deprecationReason *string, location ast.DirectiveLocation) ast.DirectiveList {
 	var directives ast.DirectiveList
 

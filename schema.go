@@ -21,24 +21,26 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// packageCache は、Go のパッケージを読み込んだ結果を持つ。複数の設定を 1 プロセスで処理するときに
-// 使い回し、go list と型検査のやり直しを避ける。スレッドセーフではないため、設定は直列に処理する。
+// packageCache holds the results of loading Go packages. It is reused when one process handles multiple
+// configurations, to avoid redoing go list and type checking. It is not thread-safe, so configurations are
+// processed serially.
 type packageCache struct {
-	// gqlgen は、直前に bindTypes が作った gqlgen の設定。その Packages (ソースの型検査を伴う
-	// パッケージキャッシュ) を次の設定へ引き継ぐために持つ。Packages の型は gqlgen の internal
-	// パッケージにあって名前を書けないため、設定ごと持つ。最初の bindTypes までは nil。
+	// gqlgen is the gqlgen configuration most recently built by bindTypes. It is held to carry its Packages
+	// (the package cache with source type checking) over to the next configuration. The type of Packages lives
+	// in a gqlgen internal package and cannot be named, so the whole configuration is held. It is nil until the
+	// first bindTypes.
 	gqlgen *gqlgenconfig.Config
-	// binder は export data だけを読む軽い読み込み。autobind と codegen の型の解決に使う。
+	// binder is a lightweight loader that reads only export data. It is used to resolve types for autobind and codegen.
 	binder *typebind.Binder
 }
 
-// newPackageCache は、何も読み込んでいない packageCache を返す。
+// newPackageCache returns a packageCache that has loaded nothing.
 func newPackageCache() *packageCache {
 	return &packageCache{gqlgen: nil, binder: typebind.New()}
 }
 
-// evict は、出力先 output のパッケージを両方のキャッシュから外し、次に読み込むときに今のファイルから
-// 読み直させる。
+// evict removes the package of the output location output from both caches so that the next load rereads it
+// from the current files.
 func (c *packageCache) evict(output *config.PackageConfig) {
 	if c.gqlgen != nil {
 		c.gqlgen.Packages.Evict(output.ImportPath)
@@ -49,10 +51,10 @@ func (c *packageCache) evict(output *config.PackageConfig) {
 	}
 }
 
-// loadSchema は、設定のスキーマを読み込む。schema.endpoint があればサーバーから introspection で
-// 取得し、無ければ schema.files のファイルを読む。
+// loadSchema loads the schema of the configuration. If schema.endpoint is set, it fetches the schema from the
+// server via introspection; otherwise it reads the files in schema.files.
 //
-// 事前条件: cfg は config.LoadConfig が返したもので、Endpoint か SchemaFiles のどちらかを持つ。
+// Precondition: cfg was returned by config.LoadConfig and has either Endpoint or SchemaFiles.
 func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 	if cfg.Endpoint != nil {
 		schema, err := introspection.LoadRemoteSchema(ctx, cfg.Endpoint.URL, http.Header(cfg.Endpoint.Headers))
@@ -68,8 +70,8 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 		return nil, err
 	}
 
-	// schema.federation.version を指定すると、@key などの federation のディレクティブの定義を
-	// スキーマのソースへ足す
+	// When schema.federation.version is set, add the definitions of federation directives such as @key to the
+	// schema sources.
 	if cfg.FederationVersion != 0 {
 		fedPlugin, err := federation.New(cfg.FederationVersion, &gqlgenconfig.Config{})
 		if err != nil {
@@ -84,10 +86,10 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 		sources = append(sources, federationSources...)
 	}
 
-	// gqlgen の LoadSchema は使わない。Packages キャッシュを無条件に作り直し、その場でプリロード用の
-	// go list が走るため、複数の設定で使い回しているキャッシュが設定ごとに使い捨てになる。
-	// 本質的な処理は gqlparser.LoadSchema と Query 型の補完だけなので、ここで直接行う。
-	// 検証は bindTypes の Init() が行う。
+	// Do not use gqlgen's LoadSchema. It unconditionally rebuilds the Packages cache and immediately runs go list
+	// for preloading, so the cache reused across configurations would be thrown away for each configuration.
+	// The essential work is only gqlparser.LoadSchema and filling in the Query type, so do it directly here.
+	// Validation is done by Init() in bindTypes.
 	schema, err := gqlparser.LoadSchema(sources...)
 	if err != nil {
 		return nil, fmt.Errorf("load local schema failed: %w", err)
@@ -100,7 +102,7 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 	return schema, nil
 }
 
-// schemaFileSources は、スキーマのファイルを読み、gqlparser のソースにする。
+// schemaFileSources reads the schema files and turns them into gqlparser sources.
 func schemaFileSources(schemaFilenames []string) ([]*ast.Source, error) {
 	sources := make([]*ast.Source, 0, len(schemaFilenames))
 
@@ -118,31 +120,31 @@ func schemaFileSources(schemaFilenames []string) ([]*ast.Source, error) {
 	return sources, nil
 }
 
-// bindTypes は、スキーマの型を Go の型へ束縛する。gqlgen の設定を組み立てて Init() を実行し、
-// bind.type.packages のパッケージから同じ名前の型を束縛する。戻り値の gqlgen の設定は、束縛の結果
-// (Models)・スキーマ (Schema)・パッケージキャッシュ (Packages) を持ち、コード生成が使う。
+// bindTypes binds the schema types to Go types. It builds a gqlgen configuration, runs Init(), and binds types
+// with the same names from the packages in bind.type.packages. The returned gqlgen configuration holds the binding
+// results (Models), the schema (Schema), and the package cache (Packages), and is used by code generation.
 //
-// gqlgen の設定は利用者に見せず、v3 が常に使う値をここで固定する。
+// The gqlgen configuration is not exposed to users; the values v3 always uses are fixed here.
 //
-// 事前条件: 前回の生成物 (model / query / client の出力ファイル) は、呼び出し側が出力先から
-// 外してある。残っていると、Init() と autobind が前回の生成物の型を束縛先の型として拾う。
-// 事後条件: エラーでも、cache.gqlgen は今回の gqlgen の設定になる。
+// Precondition: the caller has moved the previous generated code (the model / query / client output files) out of
+// the output locations. If it remains, Init() and autobind pick up the previous generated types as bound types.
+// Postcondition: even on error, cache.gqlgen becomes this run's gqlgen configuration.
 func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gqlgenconfig.Config, error) {
-	// 設定の束縛 (bind.type.named) を、gqlgen の束縛の表にする。Init() と autobind がこの表へ束縛を書き足す
+	// Turn the configured bindings (bind.type.named) into gqlgen's binding table. Init() and autobind add bindings to this table.
 	models := make(gqlgenconfig.TypeMap, len(cfg.Models))
 	for typeName, goType := range cfg.Models {
 		models.Add(typeName, goType)
 	}
 
-	// gqlgen が必須にしているが、クライアントの生成では使わない出力先に入れるファイル名
+	// File name for output locations that gqlgen requires but client generation does not use.
 	const unusedGenFilename = "generated.go"
 
 	gqlgenCfg := &gqlgenconfig.Config{
 		Schema: schema,
 		Model:  gqlgenconfig.PackageConfig{Filename: cfg.ModelGen.Filename, Package: cfg.ModelGen.Package},
 		Models: models,
-		// json/v2 では omitzero が undefined の省略を担うため omitempty は不要。明示的に無効化して
-		// model の nullable フィールドのタグを OperationVars と同じ omitzero のみに揃える。
+		// With json/v2, omitzero handles omitting undefined, so omitempty is unnecessary. Disable it explicitly so
+		// the tags of nullable model fields are only omitzero, the same as OperationVars.
 		StructTag:                   "json",
 		StructFieldsAlwaysPointers:  false,
 		NullableInputOmittable:      true,
@@ -153,19 +155,18 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		Resolver:                    gqlgenconfig.ResolverConfig{Filename: unusedGenFilename},
 		Federation:                  gqlgenconfig.PackageConfig{Filename: unusedGenFilename},
 	}
-	// Init() は Packages が nil のときだけ新しく作るため、前の設定のキャッシュを渡すと
-	// go list と型検査が 1 回で済む。生成で書き換わったパッケージは templates.Render が
-	// Evict するため、使い回しても安全である。
+	// Init() creates Packages only when it is nil, so passing the previous configuration's cache needs only one
+	// go list and type check. templates.Render evicts packages rewritten by generation, so reusing it is safe.
 	if cache.gqlgen != nil {
 		gqlgenCfg.Packages = cache.gqlgen.Packages
 	}
 
-	// autobind は gqlgen (ソースの型検査を伴う重い読み込み) ではなく、export data だけを読む binder で
-	// 行う。codegen の型の解決もこの binder を使う。
+	// autobind is done not with gqlgen (a heavy load with source type checking) but with the binder, which reads
+	// only export data. Type resolution in codegen also uses this binder.
 	//
-	// 束縛先の読み込みと gqlgen の Init() はどちらも go list サブプロセスの待ちが支配的で、
-	// 互いに独立している (binder は自前の map だけ、Init は gqlgen の Packages だけに触れる) ため、
-	// 並行に実行する。fallback の設定と Autobind は両方が終わってから行う。
+	// Loading the bound packages and gqlgen's Init() are both dominated by waiting on go list subprocesses and are
+	// independent of each other (the binder touches only its own maps, Init only gqlgen's Packages), so they run
+	// concurrently. Setting the fallback and Autobind happen after both finish.
 	loadErrCh := make(chan error, 1)
 	go func() {
 		defer perf.Region(ctx, "bindTypes/binder.Load")()
@@ -183,14 +184,14 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 	if initErr != nil {
 		return nil, fmt.Errorf("generating core failed: %w", initErr)
 	}
-	// 存在しないパッケージは空のパッケージとしてロードされ、束縛を探しても黙って見つからないだけになる。
-	// bind.fragment.packages はフラグメントを束縛するときにしか引かないため、ここでまとめて確かめる
+	// A nonexistent package is loaded as an empty package, and looking up bindings in it silently finds nothing.
+	// bind.fragment.packages is consulted only when binding fragments, so check them all here.
 	if err := cache.binder.RequireModules(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)); err != nil {
 		return nil, fmt.Errorf("bound packages: %w", err)
 	}
 
-	// gqlgen が Init で読み込んだパッケージ (graphql / introspection / bind.type.named の束縛先) は
-	// fallback で使い回し、二重に読み込まない
+	// Reuse the packages gqlgen loaded in Init (graphql / introspection / the bound types of bind.type.named) as the
+	// fallback, so they are not loaded twice.
 	cache.binder.SetFallback(gqlgenCfg.Packages.LoadWithTypes)
 
 	endAutobind := perf.Region(ctx, "bindTypes/autobind")
@@ -200,7 +201,7 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		return nil, fmt.Errorf("autobind failed: %w", err)
 	}
 
-	// model を生成しない場合は modelgen が動かないため、custom scalar の既定を補う。
+	// When no model is generated, modelgen does not run, so fill in the defaults for custom scalars.
 	if !cfg.ModelGen.IsDefined() {
 		bindDefaultScalars(schema, gqlgenCfg.Models)
 	}
@@ -215,9 +216,9 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 	return gqlgenCfg, nil
 }
 
-// autobind は、gqlgen の Config.autobind にあたる処理を、export data だけを読む binder で行う。
-// スキーマの型のうち束縛の無いものを、autobind パッケージの同じ名前の Go 型へ束縛する。加えて、
-// "パッケージ名.型名" の短縮形の束縛を、import パスを含む形へ直す。
+// autobind does what gqlgen's Config.autobind does, using the binder that reads only export data.
+// It binds schema types that have no binding to Go types with the same names in the autobind packages. It also
+// rewrites short-form bindings of the form "packagename.TypeName" into the form that includes the import path.
 func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.TypeMap, autobindPkgs []string) error {
 	if len(autobindPkgs) == 0 {
 		return nil
@@ -230,7 +231,7 @@ func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.T
 
 		goType, err := binder.AutobindType(t.Name, autobindPkgs)
 		if err != nil {
-			return err //nolint:wrapcheck // 読み込めないパッケージを示すエラーで、呼び出し元の bindTypes が文脈を付ける
+			return err //nolint:wrapcheck // the error names the package that cannot be loaded, and the caller bindTypes adds context
 		}
 		if goType != "" {
 			models.Add(t.Name, goType)
@@ -241,7 +242,7 @@ func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.T
 		if entry.ForceGenerate {
 			continue
 		}
-		// entry は写しだが、Model のスライスは表と同じ配列を指すため、要素への代入は表に届く
+		// entry is a copy, but its Model slice points to the same array as the table, so assigning to elements reaches the table.
 		for i, binding := range entry.Model {
 			if qualified, ok := binder.QualifyShortBinding(binding, autobindPkgs); ok {
 				entry.Model[i] = qualified
@@ -252,13 +253,13 @@ func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.T
 	return nil
 }
 
-// bindDefaultScalars は、まだモデルが束縛されていない schema の custom scalar を
-// graphql.String に束縛する。これは gqlgen modelgen が非 user-defined scalar に与える既定
-// (plugin/modelgen の b.Scalars 束縛) と揃えたもので、modelgen が動かない (model を生成しない)
-// 構成でも同じ既定を適用するために使う。
+// bindDefaultScalars binds the custom scalars in schema that have no model bound yet to graphql.String.
+// This matches the default gqlgen modelgen gives to non-user-defined scalars (the b.Scalars binding in
+// plugin/modelgen), and is used to apply the same default in configurations where modelgen does not run
+// (no model is generated).
 //
-// autobind / models: / built-in で既に束縛済みの scalar は UserDefined のため対象外で、
-// 対応する型がある場合はその型へのバインドが優先される。
+// Scalars already bound by autobind / models: / built-ins are UserDefined and are skipped; when a corresponding
+// type exists, binding to that type takes precedence.
 func bindDefaultScalars(schema *ast.Schema, models gqlgenconfig.TypeMap) {
 	for _, t := range schema.Types {
 		if t.Kind == ast.Scalar && !models.UserDefined(t.Name) {

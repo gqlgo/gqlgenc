@@ -6,9 +6,9 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/client"
 )
 
-// CapabilityQueryDocument は、サーバーが introspection のどのフィールドと引数を持つかを問い合わせる。
-// 2021年10月版の GraphQL 仕様より前に作られたサーバーはその一部を持たず、それを使うクエリを
-// 拒否する。そのため introspection クエリは、ここで報告されたものだけを使う。
+// CapabilityQueryDocument asks which introspection fields and arguments the server has. Servers built before the
+// October 2021 edition of the GraphQL specification lack some of them and reject queries that use them, so the
+// introspection query uses only what is reported here.
 const CapabilityQueryDocument = `query Capabilities {
       typeType: __type(name: "__Type") {
         ...CapabilityType
@@ -33,25 +33,25 @@ const CapabilityQueryDocument = `query Capabilities {
       }
     }`
 
-// includeDeprecatedArgumentName は、deprecated なメンバーも返すようサーバーに求める引数の名前。
+// includeDeprecatedArgumentName is the name of the argument that asks the server to also return deprecated members.
 const includeDeprecatedArgumentName = "includeDeprecated"
 
-// Capabilities は、introspection の任意の部分のうちサーバーが対応しているものを表す。
-// ゼロ値は、どれにも対応していないサーバーを表す。
+// Capabilities represents which optional parts of introspection the server supports.
+// The zero value represents a server that supports none of them.
 type Capabilities struct {
-	// FieldArgumentDeprecation は、__Field.args が includeDeprecated を取ることを表す。
+	// FieldArgumentDeprecation means __Field.args takes includeDeprecated.
 	FieldArgumentDeprecation bool
-	// InputFieldDeprecation は、__Type.inputFields が includeDeprecated を取ることを表す。
+	// InputFieldDeprecation means __Type.inputFields takes includeDeprecated.
 	InputFieldDeprecation bool
-	// DirectiveArgumentDeprecation は、__Directive.args が includeDeprecated を取ることを表す。
+	// DirectiveArgumentDeprecation means __Directive.args takes includeDeprecated.
 	DirectiveArgumentDeprecation bool
-	// InputValueDeprecation は、__InputValue が isDeprecated と deprecationReason を持つことを表す。
+	// InputValueDeprecation means __InputValue has isDeprecated and deprecationReason.
 	InputValueDeprecation bool
-	// RepeatableDirective は、__Directive が isRepeatable を持つことを表す。
+	// RepeatableDirective means __Directive has isRepeatable.
 	RepeatableDirective bool
 }
 
-// CapabilityQuery は CapabilityQueryDocument への応答。
+// CapabilityQuery is the response to CapabilityQueryDocument.
 type CapabilityQuery struct {
 	TypeType       *CapabilityType `json:"typeType"`
 	FieldType      *CapabilityType `json:"fieldType"`
@@ -59,27 +59,27 @@ type CapabilityQuery struct {
 	InputValueType *CapabilityType `json:"inputValueType"`
 }
 
-// CapabilityType は、introspection の1つの型が持つフィールドの一覧。
+// CapabilityType is the list of fields of one introspection type.
 type CapabilityType struct {
 	Fields []*CapabilityField `json:"fields"`
 }
 
-// CapabilityField は、introspection の型のフィールドと、その引数の名前。
+// CapabilityField is a field of an introspection type and the names of its arguments.
 type CapabilityField struct {
 	Name string                `json:"name"`
 	Args []*CapabilityArgument `json:"args"`
 }
 
-// CapabilityArgument は、introspection の型のフィールドの引数。
+// CapabilityArgument is an argument of a field of an introspection type.
 type CapabilityArgument struct {
 	Name string `json:"name"`
 }
 
-// Capabilities は、応答からサーバーが対応している部分を求める。
+// Capabilities derives from the response which parts the server supports.
 //
-// 事前条件: なし。応答の中の nil の型・nil のフィールドは、宣言されていないものとして扱う。
-// 事後条件: InputValueDeprecation は、サーバーが __InputValue に isDeprecated と
-// deprecationReason の両方を宣言しているときだけ true になる。
+// Precondition: none. nil types and nil fields in the response are treated as not declared.
+// Postcondition: InputValueDeprecation is true only when the server declares both isDeprecated and
+// deprecationReason on __InputValue.
 func (q CapabilityQuery) Capabilities() Capabilities {
 	return Capabilities{
 		FieldArgumentDeprecation:     q.FieldType.hasArgument("args", includeDeprecatedArgumentName),
@@ -90,8 +90,8 @@ func (q CapabilityQuery) Capabilities() Capabilities {
 	}
 }
 
-// field は、introspection の型のフィールドを名前で探す。t が nil のとき、または型がそのフィールドを
-// 宣言していないときは nil を返す。
+// field looks up a field of the introspection type by name. It returns nil when t is nil or when the type does not
+// declare the field.
 func (t *CapabilityType) field(fieldName string) *CapabilityField {
 	if t == nil {
 		return nil
@@ -106,8 +106,8 @@ func (t *CapabilityType) field(fieldName string) *CapabilityField {
 	return nil
 }
 
-// hasArgument は、introspection の型が fieldName のフィールドを宣言していて、そのフィールドが
-// argumentName の引数を取るかを返す。t は nil でもよい。
+// hasArgument reports whether the introspection type declares the field fieldName and that field takes the
+// argument argumentName. t may be nil.
 func (t *CapabilityType) hasArgument(fieldName, argumentName string) bool {
 	capabilityField := t.field(fieldName)
 	if capabilityField == nil {
@@ -123,18 +123,18 @@ func (t *CapabilityType) hasArgument(fieldName, argumentName string) bool {
 	return false
 }
 
-// capabilityOperation は、capability の問い合わせの型付きオペレーション。変数は取らない。
+// capabilityOperation is the typed operation of the capability query. It takes no variables.
 var capabilityOperation = client.Operation[client.Query, struct{}, CapabilityQuery]{
 	Name:     "Capabilities",
 	Document: CapabilityQueryDocument,
 }
 
-// remoteCapabilities は、introspection の任意の部分のうちどれに対応しているかをサーバーに問い合わせる。
+// remoteCapabilities asks the server which optional parts of introspection it supports.
 //
-// 事前条件: gqlClient は nil でない。
-// 事後条件: 問い合わせに失敗したとき (古いサーバーが問い合わせを拒否した・通信に失敗したなど) は、
-// エラーを報告せずゼロ値を返す。続く introspection クエリは任意の部分を使わず、失敗が続くなら
-// そのクエリがエラーを報告する。
+// Precondition: gqlClient is not nil.
+// Postcondition: when the query fails (an old server rejected it, communication failed, etc.), it returns the zero
+// value without reporting an error. The following introspection query then uses no optional parts, and if the
+// failure persists, that query reports the error.
 func remoteCapabilities(ctx context.Context, gqlClient *client.Client) Capabilities {
 	capabilityQuery, err := gqlClient.Post(ctx, capabilityOperation, struct{}{})
 	if err != nil {

@@ -23,8 +23,8 @@ func run(ctx context.Context, configFiles ...string) error {
 		configFiles = []string{cfgFile}
 	}
 
-	// 処理中に設定ファイルのディレクトリへ chdir するため、後続の相対パスが
-	// 解決できなくなる前にすべて絶対パスへ変換しておく。
+	// Processing chdirs into each configuration file's directory, so convert every path to an absolute
+	// path first, before later relative paths can no longer be resolved.
 	for i, configFile := range configFiles {
 		absPath, err := filepath.Abs(configFile)
 		if err != nil {
@@ -33,8 +33,8 @@ func run(ctx context.Context, configFiles ...string) error {
 		configFiles[i] = absPath
 	}
 
-	// 複数の設定を1プロセスで処理するときは、パッケージキャッシュ (go list と型検査の結果) を
-	// 設定の間で使い回して再ロードを避ける。キャッシュはスレッドセーフではないため直列に処理する。
+	// When one process handles multiple configurations, reuse the package cache (go list and type-check
+	// results) across configurations to avoid reloading. The cache is not thread-safe, so process them serially.
 	cache := newPackageCache()
 	for _, configFile := range configFiles {
 		if err := generate(ctx, configFile, cache); err != nil {
@@ -48,9 +48,9 @@ func run(ctx context.Context, configFiles ...string) error {
 	return nil
 }
 
-// generate は、設定ファイル 1 つの出力を生成する。
+// generate generates the outputs of one configuration file.
 func generate(ctx context.Context, configFile string, cache *packageCache) error {
-	// 設定内の相対パスは設定ファイルのディレクトリを基準に解決する
+	// Relative paths in the configuration are resolved against the configuration file's directory.
 	if err := os.Chdir(filepath.Dir(configFile)); err != nil {
 		return fmt.Errorf("failed to change directory: %w", err)
 	}
@@ -62,17 +62,18 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
-	// 前回の出力を、何もロードしないうちに出力先から退避する。出力先のパッケージを束縛先として
-	// ロードするときに、前回の生成物の型を拾わせないためである。消さずに退避するのは、スキーマや
-	// クエリの誤りで生成が失敗したときに、前回の出力を戻すためである (gqlgo/gqlgenc#322)。
+	// Back up the previous outputs from the output locations before loading anything, so that loading an
+	// output package as a binding target does not pick up types from the previous generated code. They are
+	// backed up rather than deleted so the previous outputs can be restored when generation fails because
+	// of a mistake in the schema or queries (gqlgo/gqlgenc#322).
 	endBackup := perf.Region(ctx, "backupOutputs")
 	backups, err := backupOutputs(cfg, cache)
 	endBackup()
 	if err != nil {
 		return fmt.Errorf("failed to back up outputs: %w", err)
 	}
-	// panic で抜けるときも前回の出力を戻す。正常に終えたときとエラーで戻したときは、退避がすべて
-	// 確定済みなので何も変えない。
+	// Restore the previous outputs even when exiting via panic. After a successful run or a restore on error,
+	// every backup is already settled, so this changes nothing.
 	defer func() {
 		_ = restoreOutputBackups(backups)
 	}()
@@ -85,8 +86,8 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 		return err
 	}
 
-	// 生成したパッケージをキャッシュから外す。後続の設定が同じパッケージを束縛する場合に、
-	// 生成後の状態で読み込み直させる。
+	// Evict the generated packages from the cache so that a later configuration binding the same package
+	// reloads it in its post-generation state.
 	for _, output := range outputConfigs(cfg) {
 		cache.evict(output)
 	}
@@ -94,11 +95,12 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 	return nil
 }
 
-// generateOutputs は、スキーマとクエリを読み込んでコードを生成し、生成の結果を採用する。
+// generateOutputs loads the schema and queries, generates code, and adopts the generated result.
 //
-// 事前条件: backups は backupOutputs(cfg, cache) が返した退避で、出力先に前回の出力は無い。
-// 事後条件: 成功したら backups はすべて確定している。失敗したら、未確定の退避が残っていて、
-// 呼び出し側が restoreOutputBackups で前回の出力を戻せる。
+// Precondition: backups are the backups returned by backupOutputs(cfg, cache), and no previous outputs remain
+// in the output locations.
+// Postcondition: on success, all backups are committed. On failure, uncommitted backups remain and the caller
+// can restore the previous outputs with restoreOutputBackups.
 func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCache, backups []*outputBackup) error {
 	endLoadSchema := perf.Region(ctx, "loadSchema")
 	schema, err := loadSchema(ctx, cfg)
@@ -107,7 +109,7 @@ func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCach
 		return fmt.Errorf("failed to load schema: %w", err)
 	}
 
-	// 束縛の失敗 (スキーマの検証・束縛先のパッケージの読み込み) も、スキーマの読み込みの失敗として報告する
+	// Binding failures (schema validation, loading the packages of bound types) are also reported as schema load failures.
 	endBindTypes := perf.Region(ctx, "bindTypes")
 	gqlgenCfg, err := bindTypes(ctx, cfg, schema, cache)
 	endBindTypes()
@@ -131,12 +133,12 @@ func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCach
 
 	defer perf.Region(ctx, "finishOutputs")()
 
-	// 使用フィルタがすべての型を除いたときに残る、宣言の無い model ファイルを消す
+	// Remove a model file left without declarations when the usage filter excluded every type.
 	if err := removePackageClauseOnlyModel(cfg, cache); err != nil {
 		return err
 	}
 
-	// 読めないコードを出力として採用しない (前回の出力へ戻す)
+	// Do not adopt code that cannot be read as output (restore the previous outputs).
 	if err := validateOutputs(cfg, cache); err != nil {
 		return err
 	}
@@ -148,7 +150,8 @@ func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCach
 	return nil
 }
 
-// outputConfigs は、設定された出力 (model・query・client) の出力先を返す。指定していない出力は含めない。
+// outputConfigs returns the output locations of the configured outputs (model, query, client). Outputs that are
+// not specified are excluded.
 func outputConfigs(cfg *config.Config) []*config.PackageConfig {
 	outputs := make([]*config.PackageConfig, 0, 3)
 	for _, output := range []*config.PackageConfig{&cfg.ModelGen, &cfg.QueryGen, &cfg.ClientGen} {

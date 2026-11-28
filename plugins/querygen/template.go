@@ -1,12 +1,12 @@
-// Package querygen は、オペレーションのレスポンスの型を query_gen.go に生成する。
+// Package querygen generates the response types of operations into query_gen.go.
 //
-// codegen が作ったレスポンスの型 (codegen.ResponseType) を読み、型の宣言と、フラグメントを持つ型の
-// UnmarshalJSONFrom / MarshalJSONTo を書く。選択の種類 (フィールド・フラグメントスプレッド・
-// インラインフラグメント) は codegen が決めていて、このパッケージは判定し直さない。
+// It reads the response types built by codegen (codegen.ResponseType) and writes the type declarations and, for
+// types with fragments, UnmarshalJSONFrom / MarshalJSONTo. The kind of each selection (field, fragment spread,
+// inline fragment) is decided by codegen; this package does not decide it again.
 //
-// 生成するコードは json/v2 を使う。フラグメントのフィールド (json:"-") は既定のデコードでは値が
-// 入らないため、フラグメントを持つ型にだけ UnmarshalJSONFrom を生成し、同じ JSON オブジェクトから
-// フラグメントスプレッドと、__typename が型条件を満たすインラインフラグメントをデコードする。
+// The generated code uses json/v2. Fragment fields (json:"-") are not filled by the default decoding, so
+// UnmarshalJSONFrom is generated only for types with fragments, and it decodes, from the same JSON object, the
+// fragment spreads and the inline fragments whose type condition __typename satisfies.
 package querygen
 
 import (
@@ -25,14 +25,14 @@ import (
 //go:embed template.tmpl
 var templateText string
 
-// Generate は、レスポンスの型 responseTypes とオペレーションの Document 定数を、設定の
-// generate.query.file へ書き出す。型ごとのコードは genCode が作る。
+// Generate writes the response types responseTypes and the operations' Document constants to the configured
+// generate.query.file. The code for each type is built by genCode.
 func Generate(cfg *config.Config, operations []*codegen.Operation, responseTypes []*codegen.ResponseType) error {
 	imports := gosrc.NewImports(cfg.QueryGen.ImportPath)
 
-	// UnmarshalJSONFrom / MarshalJSONTo は、次のパッケージを名前で参照する。生成する型が 1 つでもあれば
-	// import する。型の束縛先のパッケージより先に名前を押さえ、束縛先のパッケージが同じ名前 (client など)
-	// でも、こちらの名前を変えない。
+	// UnmarshalJSONFrom / MarshalJSONTo refer to the following packages by name. Import them if at least one such
+	// type is generated. Reserve the names before the packages of bound types, so that these names stay unchanged
+	// even when a bound package has the same name (such as client).
 	if slices.ContainsFunc(responseTypes, hasFragment) {
 		if err := errors.Join(
 			imports.Reserve("encoding/json/jsontext", "jsontext"),

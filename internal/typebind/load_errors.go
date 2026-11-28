@@ -9,25 +9,25 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// maxLoadErrorsPerPackage は、1 つのパッケージについてエラーメッセージに載せる読み込みエラーの数の上限。
-// コンパイルできないパッケージは同じ原因のエラーを何件も返すことがあるため、先頭だけを載せる。
+// maxLoadErrorsPerPackage is the maximum number of load errors per package included in an error message.
+// A package that does not compile may return many errors with the same cause, so only the first ones are included.
 const maxLoadErrorsPerPackage = 3
 
-// maxLoadErrorPackages は、エラーメッセージに載せる、読み込みエラーのあるパッケージの数の上限。
-// 原因が 1 つでも (例: export data を読めない)、ロードしたパッケージのすべてがエラーになる
-// ことがあるため、先頭だけを載せる。
+// maxLoadErrorPackages is the maximum number of packages with load errors included in an error message.
+// Even with a single cause (e.g. export data cannot be read), every loaded package may fail, so only the first
+// ones are included.
 const maxLoadErrorPackages = 3
 
-// LoadErrors は、ロードしたパッケージの読み込みエラーを 1 つのエラーにまとめて返す。
-// 読み込みエラーのあるパッケージが無ければ nil を返す。b が nil のときも nil を返す。
+// LoadErrors returns the load errors of the loaded packages combined into one error.
+// It returns nil if no package has load errors, and also when b is nil.
 //
-// loadMode は export data から型を読むため、コンパイルできないパッケージや、ビルド制約で
-// 全ファイルが外れるパッケージは、型を 1 つも持たない空のパッケージとしてロードされる。その
-// パッケージの型はどれも束縛されず、呼び出し側には「束縛先に型が無い」という設定の不備と
-// 同じに見える。型を束縛できなかったときに、原因の候補としてエラーへ添えるために使う。
+// loadMode reads types from export data, so a package that does not compile, or one whose files are all excluded
+// by build constraints, is loaded as an empty package with no types. None of its types get bound, which to the
+// caller looks the same as a configuration mistake where the bound package lacks the type. It is used to attach
+// candidate causes to the error when a type could not be bound.
 //
-// 事後条件: パッケージは import パスの昇順に並び、maxLoadErrorPackages 個までを載せる
-// (同じ状態からは同じメッセージになる)。残りは個数で示す。
+// Postcondition: packages are sorted by import path in ascending order and at most maxLoadErrorPackages are
+// included (the same state produces the same message). The rest are given as a count.
 func (b *Binder) LoadErrors() error {
 	if b == nil {
 		return nil
@@ -56,10 +56,10 @@ func (b *Binder) LoadErrors() error {
 	return errors.New(strings.Join(msgs, "; "))
 }
 
-// packageLoadErrors は、pkg の読み込みエラーを 1 つの文にまとめる。エラーは
-// maxLoadErrorsPerPackage 件までを載せ、残りは件数で示す。
+// packageLoadErrors combines the load errors of pkg into one sentence. At most maxLoadErrorsPerPackage errors are
+// included, and the rest are given as a count.
 //
-// 事前条件: pkg は nil でなく、pkg.Errors は空でない。
+// Precondition: pkg is not nil and pkg.Errors is not empty.
 func packageLoadErrors(pkg *packages.Package) string {
 	shown := pkg.Errors[:min(len(pkg.Errors), maxLoadErrorsPerPackage)]
 	msgs := make([]string, 0, len(shown))
@@ -75,8 +75,8 @@ func packageLoadErrors(pkg *packages.Package) string {
 	return fmt.Sprintf("package %s was loaded with errors: %s%s", pkg.PkgPath, strings.Join(msgs, ", "), rest)
 }
 
-// loadErrorMessage は、位置の分かるエラーには位置を付けたメッセージを返す。packages.Error の
-// Error メソッドは位置が無いときに "-" を付けるため、使わない。
+// loadErrorMessage returns the message, prefixed with the position for errors whose position is known.
+// packages.Error's Error method adds "-" when there is no position, so it is not used.
 func loadErrorMessage(loadErr packages.Error) string {
 	if loadErr.Pos == "" {
 		return loadErr.Msg
@@ -85,8 +85,8 @@ func loadErrorMessage(loadErr packages.Error) string {
 	return loadErr.Pos + ": " + loadErr.Msg
 }
 
-// loadErrorsNote は、pkg に読み込みエラーがあれば、エラーメッセージの末尾に添える注記を返す。
-// 無ければ空文字列を返す。
+// loadErrorsNote returns a note appended to the end of an error message if pkg has load errors.
+// Otherwise it returns an empty string.
 func loadErrorsNote(pkg *packages.Package) string {
 	if pkg == nil || len(pkg.Errors) == 0 {
 		return ""

@@ -15,20 +15,19 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/config"
 )
 
-// maxPackageErrorsInMessage は、生成したファイルが読めないときのエラーに載せる、gqlgen がロードした
-// パッケージのエラーの数の上限。import 先を読めないパッケージは import の数だけエラーを返すため、
-// 先頭だけを載せる。
+// maxPackageErrorsInMessage is the maximum number of errors from packages loaded by gqlgen included in the error
+// reported when a generated file cannot be parsed. A package whose imports cannot be read returns one error per
+// import, so only the first ones are included.
 const maxPackageErrorsInMessage = 3
 
-// validateOutputs は、設定された出力ファイル (model・query・client) が Go のソースとして
-// 構文解析できることを確かめる。
+// validateOutputs checks that the configured output files (model, query, client) can be parsed as Go source.
 //
-// gqlgen の templates.Render は、出力の整形に失敗しても「gofmt failed on ...」を標準エラーへ書く
-// だけで、整形前の内容をそのまま出力してエラーを返さない。束縛した型を解決できないと
-// `*invalid type` のような読めないコードが出るため、ここで失敗にして、呼び出し側が前回の出力を
-// 戻せるようにする。原因の手がかりとして、パッケージの読み込みエラーがあればエラーに添える。
+// When gqlgen's templates.Render fails to format the output, it only writes "gofmt failed on ..." to standard
+// error, writes the unformatted content as is, and returns no error. If a bound type cannot be resolved, unparsable
+// code such as `*invalid type` is produced, so this function fails here and lets the caller restore the previous
+// outputs. As a clue to the cause, package load errors, if any, are attached to the error.
 //
-// 事前条件: 作業ディレクトリが、出力ファイルの相対パスの基準になっている。
+// Precondition: the working directory is the base of the output files' relative paths.
 func validateOutputs(cfg *config.Config, cache *packageCache) error {
 	for _, output := range outputConfigs(cfg) {
 		if err := validateGoFile(output.Filename); err != nil {
@@ -39,9 +38,9 @@ func validateOutputs(cfg *config.Config, cache *packageCache) error {
 	return nil
 }
 
-// validateGoFile は、filename を Go のソースとして構文解析できなければエラーを返す。
-// ファイルが無いときは nil を返す (使用フィルタがすべての型を除いた model ファイルは、
-// 生成の後に消してある)。
+// validateGoFile returns an error if filename cannot be parsed as Go source.
+// It returns nil when the file does not exist (a model file whose types were all excluded by the usage filter
+// has been removed after generation).
 func validateGoFile(filename string) error {
 	src, err := os.ReadFile(filename)
 	if err != nil {
@@ -59,9 +58,10 @@ func validateGoFile(filename string) error {
 	return nil
 }
 
-// firstErrorLineNote は、構文エラーの最初の位置にある行を、エラーメッセージの末尾に添える注記に
-// して返す。呼び出し側は生成したファイルを消して前回の出力へ戻すため、利用者は位置だけを見ても、
-// そこに何が書かれていたかを確かめられない。行が空のときと、位置が分からないときは空文字列を返す。
+// firstErrorLineNote returns the line at the first syntax error position as a note appended to the end of the
+// error message. The caller removes the generated file and restores the previous output, so the user cannot check
+// what was written at the position from the position alone. It returns an empty string when the line is blank or
+// the position is unknown.
 func firstErrorLineNote(src []byte, parseErr error) string {
 	errs, ok := errors.AsType[scanner.ErrorList](parseErr)
 	if !ok || len(errs) == 0 {
@@ -85,13 +85,12 @@ func firstErrorLineNote(src []byte, parseErr error) string {
 	return ""
 }
 
-// packageLoadErrorsNote は、束縛に使うパッケージの読み込みエラーを、エラーメッセージの末尾に
-// 添える注記にして返す。読み込みエラーが無ければ空文字列を返す。
+// packageLoadErrorsNote returns the load errors of the packages used for binding as a note appended to the end of
+// an error message. It returns an empty string when there are no load errors.
 //
-// 読めないコードが生成されるのは、たいてい束縛した型を解決できなかったときである (例: Go の
-// コンパイラが書いた export data を golang.org/x/tools が読めず、import 先の型が invalid type に
-// なる)。自前の binder (internal/typebind) がロードしたパッケージと、gqlgen がロードした
-// パッケージの両方を見る。
+// Unparsable code is usually generated when a bound type could not be resolved (e.g. golang.org/x/tools cannot
+// read the export data written by the Go compiler, and the imported types become invalid type). It looks at both
+// the packages loaded by our own binder (internal/typebind) and the packages loaded by gqlgen.
 func packageLoadErrorsNote(cache *packageCache) string {
 	var msgs []string
 
@@ -110,11 +109,11 @@ func packageLoadErrorsNote(cache *packageCache) string {
 	return "; packages were loaded with errors: " + strings.Join(msgs, "; ")
 }
 
-// packageErrorMessages は、pkgErrs のメッセージを、重複を除いた昇順で maxPackageErrorsInMessage 件
-// まで返す。残りがあれば、その件数を示す 1 件を末尾に足す。
+// packageErrorMessages returns up to maxPackageErrorsInMessage messages of pkgErrs, deduplicated and sorted in
+// ascending order. If more remain, it appends one entry giving their count.
 //
-// gqlgen は、ロードしたパッケージのエラーを map の反復順で返す。並べ替えて、同じ状態からは
-// 同じメッセージになるようにする。
+// gqlgen returns the errors of loaded packages in map iteration order. Sorting makes the same state produce the
+// same message.
 func packageErrorMessages(pkgErrs []error) []string {
 	msgs := make([]string, 0, len(pkgErrs))
 	for _, pkgErr := range pkgErrs {

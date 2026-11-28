@@ -249,15 +249,15 @@ func LoadRemoteSchema(ctx context.Context, endpoint string, header http.Header) 
 	return schema, nil
 }
 
-// headerTransport は、設定ファイルの schema.endpoint.headers を introspection の各リクエストに付ける
-// http.RoundTripper。同じキーのヘッダーは上書きする。
+// headerTransport is an http.RoundTripper that adds schema.endpoint.headers from the configuration file to each
+// introspection request. Headers with the same key are overwritten.
 type headerTransport struct {
 	base   http.RoundTripper
 	header http.Header
 }
 
 func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// RoundTripper はリクエストを書き換えてはいけないため、複製にヘッダーを足す
+	// A RoundTripper must not modify the request, so add the headers to a clone.
 	clone := req.Clone(req.Context())
 	for key, values := range t.header {
 		clone.Header[http.CanonicalHeaderKey(key)] = values

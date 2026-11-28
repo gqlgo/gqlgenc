@@ -13,14 +13,14 @@ import (
 )
 
 type OperationGenerator struct {
-	// models は、スキーマの型の名前ごとの、束縛先の Go 型 ("import/path.TypeName" の形)
+	// models is the bound Go type ("import/path.TypeName") for each schema type name.
 	models map[string]string
 	binder *typebind.Binder
 	err    error
 }
 
-// NewOperationGenerator は OperationGenerator を作る。models はスキーマの型の束縛、binder は
-// 束縛先の Go 型を解決する binder。
+// NewOperationGenerator creates an OperationGenerator. models are the bindings of schema types, and binder is the
+// binder that resolves bound Go types.
 func NewOperationGenerator(models map[string]string, binder *typebind.Binder) *OperationGenerator {
 	return &OperationGenerator{
 		models: models,
@@ -51,8 +51,8 @@ func (g *OperationGenerator) operationArguments(variableDefinitions graphql.Vari
 		argumentTypes = append(argumentTypes, &OperationArgument{
 			Variable: v.Variable,
 			Type:     scalarGoType(g.binder, g.models, v.Type, g.setErr),
-			// 既定値を持つ変数は、型が non-null でも省略できる (省略するとサーバーが既定値を使う)。
-			// 素の型で生成すると必ず値を送ることになり、既定値を使えない。
+			// A variable with a default value can be omitted even if its type is non-null (the server then uses the
+			// default). Generating it as the plain type would always send a value, so the default could not be used.
 			Omittable: !v.Type.NonNull || v.DefaultValue != nil,
 		})
 	}
@@ -60,7 +60,7 @@ func (g *OperationGenerator) operationArguments(variableDefinitions graphql.Vari
 	return argumentTypes
 }
 
-// setErr は最初に起きたエラーだけを保持する (first-error-wins)。GoTypeGenerator.setErr と対称。
+// setErr keeps only the first error that occurred (first-error-wins). It mirrors GoTypeGenerator.setErr.
 func (g *OperationGenerator) setErr(err error) {
 	if err != nil && g.err == nil {
 		g.err = err
@@ -117,10 +117,9 @@ func operationKind(op graphql.Operation) string {
 	}
 }
 
-// formattedDocument はクエリドキュメントをミニファイした1行の文字列にする。
-// WithCompacted + WithIndent("") でインデントと冗長な空白を除き、残る改行は
-// トークン区切りにしか現れない（文字列リテラル内の改行はエスケープされる）ため、
-// 空白へ置換しても安全にミニファイできる。
+// formattedDocument turns the query document into a minified single-line string.
+// WithCompacted + WithIndent("") removes indentation and redundant whitespace, and the remaining newlines appear
+// only between tokens (newlines inside string literals are escaped), so replacing them with spaces minifies safely.
 func formattedDocument(queryDocument *graphql.QueryDocument) string {
 	var buf bytes.Buffer
 	astFormatter := formatter.NewFormatter(&buf, formatter.WithCompacted(), formatter.WithIndent(""))
@@ -129,9 +128,9 @@ func formattedDocument(queryDocument *graphql.QueryDocument) string {
 	return strings.ReplaceAll(strings.TrimSpace(buf.String()), "\n", " ")
 }
 
-// StripGoFragmentDirectives は @goFragment ディレクティブを AST から除去する。
-// @goFragment はクライアント側のコード生成専用ディレクティブであり、サーバーへ送る
-// クエリドキュメントに残してはならないため、型生成後・Document 生成前に呼ぶ。
+// StripGoFragmentDirectives removes @goFragment directives from the AST.
+// @goFragment is a directive only for client-side code generation and must not remain in the query document sent
+// to the server, so call this after type generation and before Document generation.
 func StripGoFragmentDirectives(queryDocument *graphql.QueryDocument) {
 	for _, operation := range queryDocument.Operations {
 		stripGoFragmentInSelectionSet(operation.SelectionSet)

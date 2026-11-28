@@ -1,4 +1,4 @@
-// Package gosrc は、生成する Go のソースを書くための道具を持つ。
+// Package gosrc provides tools for writing generated Go source.
 package gosrc
 
 import (
@@ -6,9 +6,9 @@ import (
 	"unicode"
 )
 
-// initialisms は、Go の名前の中で大文字のまま書く頭字語。gqlgen の templates.CommonInitialisms と
-// 同じ一覧にする。model の生成は gqlgen の modelgen が行うため、同じ GraphQL の名前から gqlgenc と
-// modelgen が別の Go の名前を作らないようにするためである。
+// initialisms are the acronyms written in all caps inside Go names. The list is the same as gqlgen's
+// templates.CommonInitialisms, because gqlgen's modelgen generates the models, and gqlgenc and modelgen must not
+// produce different Go names from the same GraphQL name.
 var initialisms = map[string]bool{
 	"ACL":   true,
 	"API":   true,
@@ -59,12 +59,13 @@ var initialisms = map[string]bool{
 	"GCP":   true,
 }
 
-// ToGo は、GraphQL の名前を、公開する Go の名前にする。区切り (_・-・空白) と小文字から大文字への
-// 変わり目で語に分け、語の頭を大文字にしてつなぐ。頭字語 (ID・URL など) は大文字のままにする。
+// ToGo turns a GraphQL name into an exported Go name. It splits the name into words at delimiters (_, -,
+// whitespace) and at transitions from lowercase to uppercase, capitalizes the first letter of each word, and joins
+// them. Initialisms (ID, URL, etc.) stay in all caps.
 //
-//	getUser → GetUser、user_id → UserID、TO_CAMEL → ToCamel、RelatedURLs → RelatedURLs
+//	getUser → GetUser, user_id → UserID, TO_CAMEL → ToCamel, RelatedURLs → RelatedURLs
 //
-// "_" は "_" のまま返す。結果は gqlgen の templates.ToGo と同じになる (同じ規則を写したもの)。
+// "_" is returned as "_". The result is the same as gqlgen's templates.ToGo (it copies the same rules).
 func ToGo(name string) string {
 	if name == "_" {
 		return "_"
@@ -78,37 +79,37 @@ func ToGo(name string) string {
 	return goName.String()
 }
 
-// word は、名前を分けた語の 1 つ。
+// word is one of the words a name is split into.
 type word struct {
-	// text は語の元のつづり
+	// text is the original spelling of the word.
 	text string
-	// isInitialism は、語が頭字語そのものか (id・ID・Id はどれも頭字語 ID)
+	// isInitialism reports whether the word is itself an initialism (id, ID, and Id are all the initialism ID).
 	isInitialism bool
-	// hasInitialism は、語が頭字語から始まるか (URLs は頭字語 URL から始まる)
+	// hasInitialism reports whether the word starts with an initialism (URLs starts with the initialism URL).
 	hasInitialism bool
 }
 
-// goSpelling は、語を Go の名前の中でのつづりにする。
+// goSpelling returns the spelling of the word inside a Go name.
 func (w word) goSpelling() string {
 	switch {
 	case w.isInitialism:
 		// id → ID
 		return strings.ToUpper(w.text)
 	case !w.hasInitialism && (strings.ToUpper(w.text) == w.text || strings.ToLower(w.text) == w.text):
-		// FOO・foo → Foo。大文字と小文字が混ざる語 (FOo) と、頭字語から始まる語 (URLs) はそのまま
+		// FOO, foo → Foo. Words that mix upper and lower case (FOo) and words starting with an initialism (URLs) stay as is.
 		return upperFirst(strings.ToLower(w.text))
 	default:
 		return w.text
 	}
 }
 
-// walkWords は、name を語に分け、語ごとに f を呼ぶ。
+// walkWords splits name into words and calls f for each word.
 //
-// golint の lintName (https://github.com/golang/lint/blob/06c8688daad7faa9da5a0c2f163a3d14aac986ca/lint.go#L679)
-// をもとにした gqlgen の wordWalker を写したもの。
+// It copies gqlgen's wordWalker, which is based on golint's lintName
+// (https://github.com/golang/lint/blob/06c8688daad7faa9da5a0c2f163a3d14aac986ca/lint.go#L679).
 func walkWords(name string, f func(word)) {
 	runes := []rune(strings.TrimFunc(name, isDelimiter))
-	start, i := 0, 0 // 語の先頭の位置・読んでいる位置
+	start, i := 0, 0 // the start of the current word and the position being read
 	hasInitialism := false
 	for i+1 <= len(runes) {
 		endOfWord := false
@@ -116,14 +117,14 @@ func walkWords(name string, f func(word)) {
 		case i+1 == len(runes):
 			endOfWord = true
 		case isDelimiter(runes[i+1]):
-			// 区切りの並びを読み飛ばし、残りを前へ詰める
+			// Skip the run of delimiters and shift the rest forward.
 			endOfWord = true
 			n := 1
 			for i+n+1 < len(runes) && isDelimiter(runes[i+n+1]) {
 				n++
 			}
 
-			// 数字と数字の間の区切りは、1 つだけ残す (v1_2 を v12 にしない)
+			// Keep a single delimiter between two digits (do not turn v1_2 into v12).
 			if i+n+1 < len(runes) && unicode.IsDigit(runes[i]) && unicode.IsDigit(runes[i+n+1]) {
 				n--
 			}
@@ -131,16 +132,16 @@ func walkWords(name string, f func(word)) {
 			copy(runes[i+1:], runes[i+n+1:])
 			runes = runes[:len(runes)-n]
 		case unicode.IsLower(runes[i]) && !unicode.IsLower(runes[i+1]):
-			// 小文字から小文字でない文字への変わり目
+			// A transition from a lowercase letter to a non-lowercase character.
 			endOfWord = true
 		}
 		i++
 
-		// [start, i) が、ここまでに読んだ語
+		// [start, i) is the word read so far.
 		text := string(runes[start:i])
 		if !endOfWord {
-			// 頭字語の直後が小文字でなければ、そこで語を分ける (IDFoo → ID・Foo)。
-			// 小文字が続くときは分けない (URLs は 1 語)。
+			// If an initialism is not followed by a lowercase letter, split the word there (IDFoo → ID, Foo).
+			// Do not split when lowercase letters follow (URLs is one word).
 			if !initialisms[text] || unicode.IsLower(runes[i]) {
 				if initialisms[text] {
 					hasInitialism = true
@@ -152,8 +153,8 @@ func walkWords(name string, f func(word)) {
 
 		isInitialism := false
 		if upper := strings.ToUpper(text); initialisms[upper] {
-			// 語の先頭 2 文字が ID・IP で、その 2 つ後ろが大文字のときは、頭字語として分けない
-			// (IDENTITIES を ID・ENTITIES に、IPHONE を IP・HONE に分けない)。
+			// When the first two letters of the word are ID or IP and the letter two positions later is uppercase,
+			// do not split them off as an initialism (do not split IDENTITIES into ID, ENTITIES or IPHONE into IP, HONE).
 			if upper == "ID" || upper == "IP" {
 				if rest := runes[start:]; text == string(rest[:2]) && !endOfWord && len(rest) > 3 && unicode.IsUpper(rest[3]) {
 					continue
@@ -169,12 +170,12 @@ func walkWords(name string, f func(word)) {
 	}
 }
 
-// isDelimiter は、c が語の区切り (_・-・空白) かを返す。
+// isDelimiter reports whether c is a word delimiter (_, -, whitespace).
 func isDelimiter(c rune) bool {
 	return c == '-' || c == '_' || unicode.IsSpace(c)
 }
 
-// upperFirst は、s の先頭の文字を大文字にする。
+// upperFirst uppercases the first character of s.
 func upperFirst(s string) string {
 	if s == "" {
 		return ""

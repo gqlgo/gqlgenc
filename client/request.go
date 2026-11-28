@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// errUploadInGetRequest は、GET リクエストの variables に graphql.Upload があることを表す。
-// GET リクエストには本文が無く、ファイルを送れない。
+// errUploadInGetRequest means the variables of a GET request contain a graphql.Upload.
+// A GET request has no body and cannot send files.
 var errUploadInGetRequest = errors.New("variables contain graphql.Upload, which a GET request cannot send; use Post")
 
 const (
@@ -23,10 +23,9 @@ const (
 	headerAccept      = "Accept"
 )
 
-// acceptHeaderValues はクライアントが受理するメディアタイプを返す。GraphQL-over-HTTP
-// のメディアタイプ（application/graphql-response+json）を優先し、プレーン JSON に
-// フォールバックする。呼び出しごとに新しいスライスを返すので、http.Header に格納しても
-// 可変状態を共有しない。
+// acceptHeaderValues returns the media types the client accepts. It prefers the GraphQL-over-HTTP media type
+// (application/graphql-response+json) and falls back to plain JSON. It returns a new slice on every call, so
+// storing it in an http.Header does not share mutable state.
 func acceptHeaderValues() []string {
 	return []string{acceptGraphQLResponse, contentTypeJSON}
 }
@@ -51,7 +50,7 @@ func newPostRequest(ctx context.Context, endpoint, operationName, query string, 
 		return nil, fmt.Errorf("encode: %w", err)
 	}
 
-	// variables に graphql.Upload が含まれる場合は multipart/form-data で送信する
+	// Send as multipart/form-data when the variables contain a graphql.Upload.
 	if len(uploads.files) > 0 {
 		return newMultipartRequest(ctx, endpoint, requestBody.Bytes(), uploads)
 	}
@@ -74,8 +73,8 @@ func newPostRequest(ctx context.Context, endpoint, operationName, query string, 
 // body, so file uploads are not supported; use Post for operations with
 // graphql.Upload variables.
 func newGetRequest(ctx context.Context, endpoint, operationName, query string, variables any) (*http.Request, error) {
-	// Post と同じマーシャラで Upload を見つける。そのままエンコードすると、File が nil の Upload や
-	// graphql.Omittable に包んだ Upload は、エラーにならずに JSON として URL に載る。
+	// Find Uploads with the same marshalers as Post. Encoding as is would put an Upload with a nil File, or an
+	// Upload wrapped in graphql.Omittable, into the URL as JSON without an error.
 	uploads := &uploadCollector{}
 	varsJSON, err := json.Marshal(variables, json.WithMarshalers(uploads.marshalers()))
 	if err != nil {

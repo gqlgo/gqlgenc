@@ -11,17 +11,17 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/gosrc"
 )
 
-// genCode は、レスポンスの型 1 つのコードを返す。型の宣言に続けて、フラグメントを持つ型には
-// UnmarshalJSONFrom と MarshalJSONTo を、generateGetters が true ならフィールドごとの getter を書く。
-// フィールドの型のパッケージは imports に加え、その import の名前で修飾して書く。
-// 整形は書き出すときの gofmt に任せ、インデントしない。
+// genCode returns the code of one response type. After the type declaration, it writes UnmarshalJSONFrom and
+// MarshalJSONTo for types with fragments, and a getter for each field if generateGetters is true.
+// The packages of field types are added to imports and written qualified with that import's name.
+// Formatting is left to gofmt at write time, so no indentation is done here.
 func genCode(responseType *codegen.ResponseType, generateGetters bool, imports *gosrc.Imports) string {
 	var buf strings.Builder
 
 	writeTypeDecl(&buf, responseType, imports)
 
-	// フラグメントのフィールドは JSON のメンバーに対応しないため、既定のデコードでは値が入らない。
-	// MarshalJSONTo は、JSON にして戻す往復でフラグメントのフィールドを落とさないよう、対で生成する。
+	// Fragment fields do not correspond to JSON members, so the default decoding leaves them empty.
+	// MarshalJSONTo is generated as a pair so that a round trip back to JSON does not drop fragment fields.
 	if hasFragment(responseType) {
 		writeUnmarshalMethod(&buf, responseType, imports)
 		writeMarshalMethod(&buf, responseType)
@@ -36,21 +36,21 @@ func genCode(responseType *codegen.ResponseType, generateGetters bool, imports *
 	return buf.String()
 }
 
-// hasFragment は、型がフラグメントスプレッドかインラインフラグメントのフィールドを持つかを返す。
+// hasFragment reports whether the type has fragment spread or inline fragment fields.
 func hasFragment(responseType *codegen.ResponseType) bool {
 	return slices.ContainsFunc(responseType.Fields, (*codegen.Field).IsFragment)
 }
 
-// hasDecodableField は、既定のデコードで値が入るフィールド (フラグメントでないフィールド) を型が
-// 持つかを返す。json/v2 は JSON にできるフィールドの無い struct をエラーにするため、無い型は
-// 既定のデコードを通さない。別名 _ のフィールドは Go の名前も _ で、JSON にできないため数えない。
+// hasDecodableField reports whether the type has fields that the default decoding fills (fields that are not
+// fragments). json/v2 rejects structs with no fields that can be JSON, so types without them skip the default
+// decoding. A field aliased _ also has the Go name _ and cannot be JSON, so it is not counted.
 func hasDecodableField(responseType *codegen.ResponseType) bool {
 	return slices.ContainsFunc(responseType.Fields, func(field *codegen.Field) bool {
 		return !field.IsFragment() && token.IsExported(field.GoName())
 	})
 }
 
-// fieldsOfKind は、型のフィールドのうち種類が kind のものを、フィールドの順に返す。
+// fieldsOfKind returns the type's fields of kind kind, in field order.
 func fieldsOfKind(responseType *codegen.ResponseType, kind codegen.TypeKind) []*codegen.Field {
 	var fields []*codegen.Field
 	for _, field := range responseType.Fields {
@@ -62,8 +62,8 @@ func fieldsOfKind(responseType *codegen.ResponseType, kind codegen.TypeKind) []*
 	return fields
 }
 
-// writeTypeDecl は型の宣言を書く。フィールドの JSON のタグは raw 文字列 (`json:"id"`) で書く
-// (gqlgo/gqlgenc#326)。フラグメントのフィールドは JSON のメンバーに対応しないため json:"-" にする。
+// writeTypeDecl writes the type declaration. Field JSON tags are written as raw strings (`json:"id"`)
+// (gqlgo/gqlgenc#326). Fragment fields do not correspond to JSON members, so they get json:"-".
 func writeTypeDecl(buf *strings.Builder, responseType *codegen.ResponseType, imports *gosrc.Imports) {
 	fmt.Fprintf(buf, "type %s struct {\n", responseType.Name)
 	for _, field := range responseType.Fields {
@@ -76,14 +76,15 @@ func writeTypeDecl(buf *strings.Builder, responseType *codegen.ResponseType, imp
 	buf.WriteString("}\n")
 }
 
-// writeUnmarshalMethod は UnmarshalJSONFrom を書く。
+// writeUnmarshalMethod writes UnmarshalJSONFrom.
 //
-// 値全体を 1 度だけ読み、同じ JSON オブジェクトから次の順にデコードする。
-//  1. フラグメントでないフィールド。メソッドを持たない別名の型 plain を通して、既定のデコードに任せる
-//  2. フラグメントスプレッド。フラグメントの型へそのままデコードする
-//  3. インラインフラグメント。__typename が型条件を満たす具体型のときだけ、枝の型を確保してデコードする
+// It reads the whole value once and decodes from the same JSON object in the following order.
+//  1. Fields that are not fragments, left to the default decoding through plain, an alias type without methods
+//  2. Fragment spreads, decoded directly into the fragment types
+//  3. Inline fragments, for which the branch type is allocated and decoded only when __typename is a concrete
+//     type satisfying the type condition
 //
-// フラグメントの型がさらにフラグメントを持つときは、その型の UnmarshalJSONFrom がデコードする。
+// When a fragment type itself has fragments, that type's UnmarshalJSONFrom decodes them.
 func writeUnmarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType, imports *gosrc.Imports) {
 	fmt.Fprintf(buf, "func (t *%s) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n", responseType.Name)
 	buf.WriteString("data, err := dec.ReadValue()\nif err != nil {\nreturn err\n}\n")
@@ -97,7 +98,7 @@ func writeUnmarshalMethod(buf *strings.Builder, responseType *codegen.ResponseTy
 		fmt.Fprintf(buf, "if err := json.Unmarshal(data, &t.%s); err != nil {\nreturn err\n}\n", field.GoName())
 	}
 
-	// __typename は非 null の string として生成するため、ポインタを外さずに分岐する
+	// __typename is generated as a non-null string, so switch on it without dereferencing a pointer.
 	if cases := typenameCases(fieldsOfKind(responseType, codegen.InlineFragment)); len(cases) > 0 {
 		buf.WriteString("switch t.Typename {\n")
 		for _, typenameCase := range cases {
@@ -108,7 +109,7 @@ func writeUnmarshalMethod(buf *strings.Builder, responseType *codegen.ResponseTy
 			fmt.Fprintf(buf, "case %s:\n", strings.Join(quoted, ", "))
 
 			for _, field := range typenameCase.Fragments {
-				// インラインフラグメントのフィールドの型は、枝の型へのポインタ
+				// The type of an inline fragment field is a pointer to the branch type.
 				branchType := strings.TrimPrefix(imports.TypeString(field.Type), "*")
 				fmt.Fprintf(buf, "t.%s = &%s{}\n", field.GoName(), branchType)
 				fmt.Fprintf(buf, "if err := json.Unmarshal(data, t.%s); err != nil {\nreturn err\n}\n", field.GoName())
@@ -120,28 +121,28 @@ func writeUnmarshalMethod(buf *strings.Builder, responseType *codegen.ResponseTy
 	buf.WriteString("return nil\n}\n")
 }
 
-// typenameCase は、UnmarshalJSONFrom が __typename で分岐する switch の case 1 つを表す。
+// typenameCase represents one case of the switch on __typename in UnmarshalJSONFrom.
 type typenameCase struct {
-	// Typenames は、case に並べる __typename の値 (GraphQL の具体型の名前)
+	// Typenames are the __typename values (names of GraphQL concrete types) listed in the case.
 	Typenames []string
-	// Fragments は、その具体型のときに値を入れるインラインフラグメントのフィールド
+	// Fragments are the inline fragment fields filled in for those concrete types.
 	Fragments []*codegen.Field
 }
 
-// typenameCases は、インラインフラグメントのフィールドから、__typename の switch の case を作る。
+// typenameCases builds the cases of the __typename switch from the inline fragment fields.
 //
-// __typename はレスポンスの具体型 (Object 型) の名前なので、case には型条件の名前ではなく、
-// 型条件を満たす具体型の名前を並べる (gqlgo/gqlgenc#325)。interface / union への型条件 (... on Node) は、
-// それを満たすすべての具体型の case でデコードする。1 つの具体型が複数の型条件を満たすときは、
-// その case で該当するインラインフラグメントをすべてデコードする。同じ組み合わせをデコードする
-// 具体型は 1 つの case にまとめる。
+// __typename is the name of the response's concrete type (an Object type), so a case lists not the names of type
+// conditions but the names of the concrete types satisfying them (gqlgo/gqlgenc#325). A type condition on an
+// interface / union (... on Node) is decoded in the cases of every concrete type that satisfies it. When one
+// concrete type satisfies multiple type conditions, its case decodes all matching inline fragments. Concrete types
+// that decode the same combination are merged into one case.
 //
-// 例えば Node を User と Post が実装し、選択が `... on Node` と `... on User` なら、
-// case "Post" は Node を、case "User" は Node と User をデコードする。
+// For example, if User and Post implement Node and the selections are `... on Node` and `... on User`,
+// case "Post" decodes Node, and case "User" decodes Node and User.
 //
-// 満たす具体型が 1 つも無い型条件 (実装する型の無い interface など) は、どの case にも入らない。
+// A type condition satisfied by no concrete type (such as an interface with no implementing types) ends up in no case.
 func typenameCases(inlineFragments []*codegen.Field) []typenameCase {
-	// 具体型ごとに、その型のときに値を入れるインラインフラグメントを集める。具体型は最初に現れた順に並べる
+	// For each concrete type, collect the inline fragments filled in for it. Concrete types are ordered by first appearance.
 	typenames := make([]string, 0, len(inlineFragments))
 	fragmentsByTypename := make(map[string][]*codegen.Field, len(inlineFragments))
 	for _, fragment := range inlineFragments {
@@ -176,12 +177,12 @@ func typenameCases(inlineFragments []*codegen.Field) []typenameCase {
 	return cases
 }
 
-// writeMarshalMethod は MarshalJSONTo を書く。
+// writeMarshalMethod writes MarshalJSONTo.
 //
-// UnmarshalJSONFrom と対称になるよう、フラグメントでないフィールド (plain を通す)・フラグメント
-// スプレッド・値の入ったインラインフラグメントを 1 つの JSON オブジェクトへまとめて出力する。
-// 出力のメンバーは、キーの昇順に並べる。json/v2 は既定では map のメンバーを反復の順 (実行のたびに
-// 変わる) で出力するため、json.Deterministic を指定して、同じ値から毎回同じ JSON を得る。
+// Symmetric with UnmarshalJSONFrom, it outputs the non-fragment fields (through plain), the fragment spreads, and
+// the inline fragments that hold values, combined into one JSON object. The output members are sorted by key in
+// ascending order. By default json/v2 outputs map members in iteration order (which changes on every run), so
+// json.Deterministic is specified to get the same JSON from the same value every time.
 func writeMarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType) {
 	fmt.Fprintf(buf, "func (t *%s) MarshalJSONTo(enc *jsontext.Encoder) error {\n", responseType.Name)
 	buf.WriteString("merged := map[string]jsontext.Value{}\n")
@@ -202,8 +203,8 @@ func writeMarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType
 	buf.WriteString("return json.MarshalEncode(enc, merged, json.Deterministic(true))\n}\n")
 }
 
-// writeGetter は、フィールドの getter を書く。getter はレシーバが nil でも呼べて、そのときは
-// フィールドのゼロ値を返す。
+// writeGetter writes the getter of a field. The getter can be called on a nil receiver, in which case it returns
+// the zero value of the field.
 func writeGetter(buf *strings.Builder, typeName string, field *codegen.Field, imports *gosrc.Imports) {
 	fmt.Fprintf(buf, `func (t *%s) Get%s() %s {
 	if t == nil {

@@ -5,20 +5,21 @@ import (
 	"fmt"
 )
 
-// errInvalidIntrospection は、introspection の応答が GraphQL の仕様から外れていて、スキーマを
-// 組み立てられないことを表す。
+// errInvalidIntrospection means the introspection response deviates from the GraphQL specification and a schema
+// cannot be built from it.
 var errInvalidIntrospection = errors.New("invalid introspection response")
 
-// validateIntrospection は、スキーマを組み立てる前に、組み立てを続けられない応答をエラーにする。
-// 型の一覧の null の要素・名前の無い型・名前付きの型の種類でない kind・型の一覧に無い型を指す
-// queryType / mutationType / subscriptionType と型の参照・null のフィールドや引数などを見る。
-// これらをそのまま組み立てると、nil ポインタの参照か、型の種類が分からないことによる panic になる。
+// validateIntrospection rejects, before the schema is built, responses from which building cannot proceed.
+// It checks for null elements in the type list, types without names, kinds that are not named type kinds,
+// queryType / mutationType / subscriptionType and type references pointing to types not in the type list, null
+// fields and arguments, and so on. Building from such a response as is would panic on a nil pointer dereference
+// or an unknown type kind.
 //
-// 型どうしの関係 (interface を実装しているかなど) は、組み立てた後の validator.ValidateSchemaDocument
-// が確かめるため、ここでは見ない。
+// Relationships between types (such as whether an interface is implemented) are checked after building by
+// validator.ValidateSchemaDocument, so they are not checked here.
 //
-// 事後条件: nil を返したとき、parser はこの応答を panic せずに組み立てられる (型の入れ子が
-// introspection クエリの深さを超えるときの errIntrospectionTypeTooDeep を除く)。
+// Postcondition: when it returns nil, the parser can build this response without panicking (except for
+// errIntrospectionTypeTooDeep when type nesting exceeds the depth of the introspection query).
 func validateIntrospection(query Query) error {
 	typeMap := make(map[string]*FullType, len(query.Schema.Types))
 	for i, typ := range query.Schema.Types {
@@ -60,8 +61,8 @@ func validateIntrospection(query Query) error {
 	return nil
 }
 
-// validateOperationTypes は、queryType・mutationType・subscriptionType が型の一覧にある型を指すかを
-// 確かめる。queryType の名前が無い応答は、これまでどおり Query の操作の型を持たないスキーマにする。
+// validateOperationTypes checks that queryType, mutationType, and subscriptionType point to types in the type
+// list. A response without a queryType name becomes, as before, a schema without a Query operation type.
 func validateOperationTypes(query Query, typeMap map[string]*FullType) error {
 	if name := query.Schema.QueryType.Name; name != nil {
 		if err := validateOperationType("queryType", name, typeMap); err != nil {
@@ -82,8 +83,8 @@ func validateOperationTypes(query Query, typeMap map[string]*FullType) error {
 	return nil
 }
 
-// validateOperationType は、操作の型 operation (queryType など) が名前を持ち、型の一覧にある型を
-// 指すかを確かめる。
+// validateOperationType checks that the operation type operation (queryType, etc.) has a name and points to a
+// type in the type list.
 func validateOperationType(operation string, name *string, typeMap map[string]*FullType) error {
 	if name == nil {
 		return fmt.Errorf("%w: %s has no name", errInvalidIntrospection, operation)
@@ -95,8 +96,8 @@ func validateOperationType(operation string, name *string, typeMap map[string]*F
 	return nil
 }
 
-// validateType は、型のフィールド・引数・input フィールド・interface・enum の値・union の型に
-// null の要素が無く、フィールドと引数の型が型の一覧にある型を指すかを確かめる。
+// validateType checks that the type's fields, arguments, input fields, interfaces, enum values, and union member
+// types have no null elements, and that the types of fields and arguments point to types in the type list.
 func validateType(typ *FullType, typeMap map[string]*FullType) error {
 	name := *typ.Name
 
@@ -138,8 +139,8 @@ func validateType(typ *FullType, typeMap map[string]*FullType) error {
 	return nil
 }
 
-// validateInputValues は、引数か input フィールドの一覧に null の要素が無く、それぞれの型が型の一覧に
-// ある型を指すかを確かめる。owner はエラーに載せる、その一覧を持つ要素の説明。
+// validateInputValues checks that a list of arguments or input fields has no null elements and that each type
+// points to a type in the type list. owner describes the element owning the list, for use in errors.
 func validateInputValues(inputValues []*InputValue, typeMap map[string]*FullType, owner string) error {
 	for i, inputValue := range inputValues {
 		if inputValue == nil {
@@ -153,8 +154,9 @@ func validateInputValues(inputValues []*InputValue, typeMap map[string]*FullType
 	return nil
 }
 
-// validateTypeRef は、型の参照の LIST・NON_NULL を外した名前付きの型が、名前を持ち、型の一覧に
-// あるかを確かめる。ofType が途中で無い参照は、組み立てるときの errIntrospectionTypeTooDeep に任せる。
+// validateTypeRef checks that the named type obtained by unwrapping LIST and NON_NULL from a type reference has a
+// name and is in the type list. A reference whose ofType ends partway is left to errIntrospectionTypeTooDeep
+// during building.
 func validateTypeRef(ref TypeRef, typeMap map[string]*FullType, owner string) error {
 	for ref.Kind == TypeKindList || ref.Kind == TypeKindNonNull {
 		if ref.OfType == nil {

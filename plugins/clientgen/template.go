@@ -1,4 +1,4 @@
-// Package clientgen は、オペレーションごとの変数の型と Operation の値を client_gen.go に生成する。
+// Package clientgen generates the per-operation variable types and Operation values into client_gen.go.
 package clientgen
 
 import (
@@ -16,15 +16,15 @@ import (
 //go:embed template.tmpl
 var templateText string
 
-// Generate は、オペレーション operations の変数の型 (<Name>Vars) と Operation の値 (<Name>Op) を、
-// 設定の generate.client.file へ書き出す。
+// Generate writes the variable types (<Name>Vars) and Operation values (<Name>Op) of operations to the configured
+// generate.client.file.
 func Generate(cfg *config.Config, operations []*codegen.Operation) error {
-	// レスポンスの型と Document 定数は generate.query.file のパッケージにある。出力先が同じパッケージなら
-	// 修飾せずに参照する
+	// The response types and Document constants live in the package of generate.query.file. If the output is in the
+	// same package, refer to them unqualified.
 	samePackage := cfg.ClientGen.ImportPath == cfg.QueryGen.ImportPath
 
-	// テンプレートが名前で参照するパッケージ。使わなかったものは書き出されない。
-	// query が同じパッケージのときは、Reserve が import に加えない
+	// Packages the template refers to by name. Unused ones are not written.
+	// When query is in the same package, Reserve does not add it to the imports.
 	imports := gosrc.NewImports(cfg.ClientGen.ImportPath)
 	if err := errors.Join(
 		imports.Reserve("github.com/Yamashou/gqlgenc/v3/client", "client"),

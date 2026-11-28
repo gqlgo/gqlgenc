@@ -6,30 +6,28 @@ import (
 	"fmt"
 )
 
-// MergeJSONObject は v を JSON オブジェクトとしてエンコードし、そのメンバーを dst へ
-// マージする。フラグメントを含むレスポンス型の MarshalJSONTo が、フラグメントの
-// フィールド (json:"-" のためデフォルトマーシャルでは出力されない) を親と同じ
-// オブジェクトへ平坦化して再出力するために使う。
+// MergeJSONObject encodes v as a JSON object and merges its members into dst. The MarshalJSONTo of response
+// types containing fragments uses it to flatten the fragment fields (which default marshaling does not output
+// because they are json:"-") into the same object as the parent and output them again.
 //
-// キーが重複した場合は GraphQL のセレクションマージに合わせて解決する。サーバーは
-// 同じレスポンスキーへの選択を1つのオブジェクトへマージして返すため、親型と
-// フラグメント型が同じキーの異なるサブフィールドを持ち得る。両方がオブジェクトなら
-// 再帰的にマージ、両方が同じ長さの配列なら要素ごとにマージ、それ以外は既存値を維持する。
+// Duplicate keys are resolved following GraphQL selection merging. The server merges selections of the same
+// response key into one object, so the parent type and a fragment type may have different subfields under the
+// same key. If both are objects they are merged recursively, if both are arrays of the same length they are merged
+// element by element, and otherwise the existing value is kept.
 //
-// ゼロ値のフィールドは省略されるため、出力はサーバーのレスポンスそのものではなく
-// 「復元すると同じ Go 値になる JSON」である。
+// Zero-valued fields are omitted, so the output is not the server's response itself but "JSON that decodes back to
+// the same Go value".
 //
-// 同じ入力からは毎回同じ JSON になる。v の中の map と、重複したキーのオブジェクトを再帰的に
-// マージした結果は、メンバーをキーの昇順に並べる。
+// The same input always produces the same JSON. Maps inside v and the results of recursively merging objects with
+// duplicate keys have their members sorted by key in ascending order.
 func MergeJSONObject(dst map[string]jsontext.Value, v any) error {
-	// ゼロ値のフィールドは出力から省略する。レスポンスに含まれなかったフィールド
-	// (union / interface メンバー向けフラグメントの非共有フィールドなど) はデコード後
-	// ゼロ値になっており、そのまま再出力すると復元側のバリデーション (enum 等) で
-	// 失敗する。省略すれば復元時に再びゼロ値へ戻るため、値としてのラウンドトリップ
-	// (marshal → unmarshal で元の Go 値と一致) が成立する。
+	// Omit zero-valued fields from the output. Fields absent from the response (such as unshared fields of
+	// fragments on union / interface members) are zero values after decoding, and outputting them again would
+	// fail validation (enums, etc.) when decoding back. Omitting them makes them return to zero values on decoding,
+	// so the value round trip (marshal → unmarshal yields the original Go value) holds.
 	//
-	// json/v2 は、既定では map のメンバーを反復の順 (実行のたびに変わる) で出力する。
-	// 同じ入力から毎回同じ JSON を得るため、json.Deterministic でキーの昇順にする。
+	// By default, json/v2 outputs map members in iteration order (which changes on every run). To get the same JSON
+	// from the same input every time, json.Deterministic sorts them by key in ascending order.
 	data, err := json.Marshal(v, json.OmitZeroStructFields(true), json.Deterministic(true))
 	if err != nil {
 		return fmt.Errorf("marshal for merge: %w", err)
@@ -68,7 +66,7 @@ func mergeValue(dst, src jsontext.Value) (jsontext.Value, error) {
 			}
 			dstObj[key] = merged
 		}
-		// dstObj は map なので、キーの昇順で出力する (理由は MergeJSONObject のコメントを参照)
+		// dstObj is a map, so output it sorted by key in ascending order (see the comment on MergeJSONObject for why).
 		data, err := json.Marshal(dstObj, json.Deterministic(true))
 		if err != nil {
 			return dst, fmt.Errorf("encode merged object: %w", err)

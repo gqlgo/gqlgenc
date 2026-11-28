@@ -10,11 +10,11 @@ import (
 	"github.com/vektah/gqlparser/v2/validator"
 )
 
-// Load は、クエリのファイル queryFiles (グロブ) を読み、スキーマ schema に対して検証する。
+// Load reads the query files queryFiles (globs) and validates them against the schema schema.
 //
-// 戻り値の 1 つ目は、すべてのオペレーションとフラグメントを持つドキュメント。2 つ目は、
-// オペレーションごとに、そのオペレーションと、それが参照するフラグメントだけを持つドキュメント
-// (サーバーへ送るクエリになる)。
+// The first return value is the document holding every operation and fragment. The second is, for each
+// operation, a document holding only that operation and the fragments it references (which becomes the query
+// sent to the server).
 func Load(schema *ast.Schema, queryFiles []string) (*ast.QueryDocument, []*ast.QueryDocument, error) {
 	querySources, err := LoadQuerySources(queryFiles)
 	if err != nil {
@@ -65,11 +65,10 @@ func QueryDocument(schema *ast.Schema, querySources []*ast.Source) (*ast.QueryDo
 // typenameFieldName is the GraphQL meta-field used to discriminate interface and union types.
 const typenameFieldName = "__typename"
 
-// injectTypenames は、インラインフラグメント（`... on Type`）を含む選択セットに
-// __typename フィールドを自動で追加する。interface / union のレスポンスを型判別して
-// デコードするには __typename が必須だが、クエリで明示されていないことがあるため、
-// パース後・検証前に補う。検証時に gqlparser が __typename の Definition を束縛するため、
-// 利用者が手書きした場合と同一の結果になる。
+// injectTypenames automatically adds a __typename field to selection sets that contain inline fragments
+// (`... on Type`). __typename is required to discriminate and decode interface / union responses, but queries
+// may not request it explicitly, so it is filled in after parsing and before validation. gqlparser binds the
+// Definition of __typename during validation, so the result is identical to a user writing it by hand.
 func injectTypenames(queryDocument *ast.QueryDocument) {
 	for _, operation := range queryDocument.Operations {
 		operation.SelectionSet = injectTypenamesInSelectionSet(operation.SelectionSet)
@@ -79,8 +78,8 @@ func injectTypenames(queryDocument *ast.QueryDocument) {
 	}
 }
 
-// injectTypenamesInSelectionSet は選択セットを再帰的に走査し、インラインフラグメントを
-// 含む各選択セットの先頭に __typename を追加する（既に存在する場合は追加しない）。
+// injectTypenamesInSelectionSet walks the selection set recursively and adds __typename to the beginning of each
+// selection set containing inline fragments (unless it already exists).
 func injectTypenamesInSelectionSet(selectionSet ast.SelectionSet) ast.SelectionSet {
 	hasInlineFragment := false
 	for _, selection := range selectionSet {
@@ -108,9 +107,9 @@ func injectTypenamesInSelectionSet(selectionSet ast.SelectionSet) ast.SelectionS
 	return injected
 }
 
-// hasTypenameField は選択セットの直下にエイリアスなしの __typename フィールドが
-// 既にあるかを返す。エイリアスされた __typename（例: kind: __typename）は、
-// 生成型のフィールド名が Typename にならないため「無い」とみなし、注入対象とする。
+// hasTypenameField reports whether the selection set already has an unaliased __typename field directly under it.
+// An aliased __typename (e.g. kind: __typename) does not produce a Typename field in the generated type, so it is
+// treated as absent and __typename is injected.
 func hasTypenameField(selectionSet ast.SelectionSet) bool {
 	for _, selection := range selectionSet {
 		if field, ok := selection.(*ast.Field); ok && field.Name == typenameFieldName && field.Alias == typenameFieldName {
@@ -285,7 +284,7 @@ func inputObjectFieldsWithCycle(def *ast.Definition, schema *ast.Schema, usedTyp
 			continue
 		}
 
-		// Type.Name() は入れ子リスト ([[T!]!] など) を辿って最内の名前付き型を返す
+		// Type.Name() follows nested lists ([[T!]!], etc.) and returns the innermost named type.
 		fieldDef, ok := schema.Types[field.Type.Name()]
 		if !ok {
 			continue
@@ -295,9 +294,9 @@ func inputObjectFieldsWithCycle(def *ast.Definition, schema *ast.Schema, usedTyp
 	}
 }
 
-// collectInputOrEnum は def を分類し、InputObject ならフィールドを再帰収集し、Enum なら名前を
-// 記録する。scalar / object 等は model 生成器が参照しないため無視する。変数定義と Input フィールド
-// の両方から呼ばれる。
+// collectInputOrEnum classifies def: for an InputObject it collects the fields recursively, and for an Enum it
+// records the name. Scalars, objects, and the like are ignored because the model generator does not look them up.
+// It is called from both variable definitions and Input fields.
 func collectInputOrEnum(def *ast.Definition, schema *ast.Schema, usedTypes, processedTypes map[string]bool) {
 	switch def.Kind {
 	case ast.InputObject:

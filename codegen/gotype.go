@@ -16,32 +16,32 @@ import (
 	graphql "github.com/vektah/gqlparser/v2/ast"
 )
 
-// ResponseType は、query_gen.go に宣言するレスポンスの型 1 つを表す。オペレーション・フィールドの
-// 選択セット・フラグメント・インラインフラグメントの枝ごとに 1 つ作る。
+// ResponseType represents one response type declared in query_gen.go. One is created for each operation, each
+// field's selection set, each fragment, and each inline fragment branch.
 type ResponseType struct {
-	// Name は Go の型名
+	// Name is the Go type name.
 	Name string
-	// Fields は宣言するフィールド。Go のフィールド名ごとに 1 つを、選択の名前の順に並べる
+	// Fields are the declared fields: one per Go field name, sorted by selection name.
 	Fields Fields
 }
 
 type GoTypeGenerator struct {
 	cfg    *config.Config
 	schema *graphql.Schema
-	// models は、スキーマの型の名前ごとの、束縛先の Go 型 ("import/path.TypeName" の形)
+	// models is the bound Go type ("import/path.TypeName") for each schema type name.
 	models map[string]string
 	binder *typebind.Binder
-	// types は、生成する型を Go の型名で引く表
+	// types is the table of types to generate, keyed by Go type name.
 	types map[string]*ResponseType
 	err   error
-	// typeNameOrigins は、生成する型の名前ごとに、その型を生成する選択の説明を持つ (claimTypeName)
+	// typeNameOrigins holds, for each generated type name, a description of the selection that generates the type (claimTypeName).
 	typeNameOrigins map[string]string
-	// typeNameErr は、別々の選択が同じ型の名前を使った最初の衝突。err の後に報告する
+	// typeNameErr is the first collision where different selections used the same type name. It is reported after err.
 	typeNameErr error
 }
 
-// NewGoTypeGenerator は GoTypeGenerator を作る。schema は読み込んだスキーマ、models はスキーマの型の
-// 束縛、binder は束縛先の Go 型を解決する binder。
+// NewGoTypeGenerator creates a GoTypeGenerator. schema is the loaded schema, models are the bindings of schema
+// types, and binder is the binder that resolves bound Go types.
 func NewGoTypeGenerator(cfg *config.Config, schema *graphql.Schema, models map[string]string, binder *typebind.Binder) *GoTypeGenerator {
 	return &GoTypeGenerator{
 		cfg:             cfg,
@@ -54,13 +54,13 @@ func NewGoTypeGenerator(cfg *config.Config, schema *graphql.Schema, models map[s
 	}
 }
 
-// CreateResponseTypes は、オペレーションのレスポンスを表す型を、選択セットの入れ子の型も含めてすべて作り、
-// 型名の順に返す。
+// CreateResponseTypes creates every type representing operation responses, including the nested types of selection
+// sets, and returns them sorted by type name.
 func (g *GoTypeGenerator) CreateResponseTypes(operations graphql.OperationList) ([]*ResponseType, error) {
 	for _, operation := range operations {
-		// client_gen.go と query_gen.go の Document 定数は、オペレーション名を Go の名前
-		// (gosrc.ToGo: getUser → GetUser、GetUserId → GetUserID) にして参照する。
-		// 型も同じ名前で宣言しないと、Go の名前の形でないオペレーション名で参照先が無くなる。
+		// The Document constants in client_gen.go and query_gen.go refer to operation names converted to Go names
+		// (gosrc.ToGo: getUser → GetUser, GetUserId → GetUserID). Unless the types are declared with the same
+		// names, operation names not in Go-name form would leave the references dangling.
 		typeName := gosrc.ToGo(operation.Name)
 		fields := g.newFields(typeName, operation.SelectionSet)
 		g.claimTypeName(typeName, "operation "+operation.Name)
@@ -71,8 +71,9 @@ func (g *GoTypeGenerator) CreateResponseTypes(operations graphql.OperationList) 
 		return nil, g.err
 	}
 
-	// 型の名前の衝突は、ほかのエラーの後に報告する。Go のフィールド名の衝突 (foo_bar と fooBar) は
-	// 型の名前も重ねる (どちらも <親の型>_FooBar) ため、直し方を示すフィールド名の衝突のエラーを先に返す。
+	// Type name collisions are reported after other errors. A Go field name collision (foo_bar and fooBar) also
+	// produces overlapping type names (both <parent type>_FooBar), so the field name collision error, which shows how
+	// to fix it, is returned first.
 	if g.typeNameErr != nil {
 		return nil, g.typeNameErr
 	}
@@ -82,8 +83,8 @@ func (g *GoTypeGenerator) CreateResponseTypes(operations graphql.OperationList) 
 	}), nil
 }
 
-// setErr は最初に起きたエラーだけを保持する (first-error-wins)。型生成は途中で止めず走査後に
-// g.err をまとめて返すため、後続のエラーで最初の原因が上書きされないようにする。
+// setErr keeps only the first error that occurred (first-error-wins). Type generation does not stop midway and
+// returns g.err after the traversal, so later errors must not overwrite the first cause.
 func (g *GoTypeGenerator) setErr(err error) {
 	if err != nil && g.err == nil {
 		g.err = err
@@ -103,20 +104,23 @@ func (g *GoTypeGenerator) newFields(parentTypeName string, selectionSet graphql.
 	return fields
 }
 
-// mergeSelections は、同じ選択セットに複数回現れる選択を GraphQL のフィールド収集の規則どおり
-// 1 つにまとめる。まとめないと同じ名前の Go 型を 2 回作ることになり、後の選択だけが残って
-// 先の選択のサブフィールドが生成型から落ちる (gqlgo/gqlgenc#282)。
+// mergeSelections merges selections that appear multiple times in the same selection set into one, following
+// GraphQL's field collection rules. Without merging, the same Go type name would be created twice, only the later
+// selection would survive, and the earlier selection's subfields would be dropped from the generated type
+// (gqlgo/gqlgenc#282).
 //
-//   - 同じレスポンスキー (alias) のフィールド: 最初の選択の位置に、すべての選択をまとめる (mergeFields)
-//   - 同じ型へのインラインフラグメント: 最初の選択に、後の選択のセレクションを足す。型条件の無い
-//     もの (`... { id }`・`... @include(if: $x) { id }`) は、外側の型への条件として扱う
-//   - 同じフラグメントのスプレッド: 最初の選択だけを残す
+//   - Fields with the same response key (alias): all selections are merged at the position of the first (mergeFields)
+//   - Inline fragments on the same type: the later selections' selections are added to the first. Those without a
+//     type condition (`... { id }`, `... @include(if: $x) { id }`) are treated as conditions on the enclosing type
+//   - Spreads of the same fragment: only the first is kept
 //
-// 事前条件: selectionSet は検証済み (インラインフラグメントの ObjectDefinition が束縛されている)。
-// AST はサーバーへ送る Document の生成にも使うため書き換えず、まとめた選択は写しで返す。
+// Precondition: selectionSet has been validated (the ObjectDefinition of inline fragments is bound).
+// The AST is also used to generate the Document sent to the server, so it is not modified; merged selections are
+// returned as copies.
 func mergeSelections(selectionSet graphql.SelectionSet) graphql.SelectionSet {
-	// 同じレスポンスキーのフィールドの選択を、現れた順に集める。条件 (@skip / @include) の扱いは
-	// 同じキーのすべての選択を見て決めるため、2 つずつではなくまとめて渡す
+	// Collect the field selections with the same response key, in order of appearance. How conditions
+	// (@skip / @include) are handled is decided by looking at all selections with the same key, so they are passed
+	// together rather than two at a time.
 	fieldsByAlias := make(map[string][]*graphql.Field, len(selectionSet))
 	for _, selection := range selectionSet {
 		if field, ok := selection.(*graphql.Field); ok {
@@ -125,7 +129,7 @@ func mergeSelections(selectionSet graphql.SelectionSet) graphql.SelectionSet {
 	}
 
 	merged := make(graphql.SelectionSet, 0, len(selectionSet))
-	// 最初に現れた位置へまとめるため、選択の種類とキーごとに merged の位置を覚える
+	// To merge at the position of first appearance, remember the position in merged per selection kind and key.
 	positions := make(map[string]int, len(selectionSet))
 	inlineFragments := make(map[string]*graphql.InlineFragment)
 
@@ -162,19 +166,20 @@ func mergeSelections(selectionSet graphql.SelectionSet) graphql.SelectionSet {
 	return merged
 }
 
-// mergeFields は、同じレスポンスキーの選択 (現れた順) を 1 つにまとめた写しを返す。選択が 1 つなら
-// それをそのまま返す。サブセレクションはすべての選択のものを順に連ねる (次の階層の mergeSelections が
-// さらにまとめる)。
+// mergeFields returns a copy merging the selections with the same response key (in order of appearance) into one.
+// If there is only one selection, it is returned as is. The subselections of all selections are concatenated in
+// order (mergeSelections at the next level merges them further).
 //
-// @skip / @include は次のように扱う。
-//   - まとめたフィールド: 条件の無い選択が 1 つでもあれば条件を外す (サーバーは必ずそのフィールドを
-//     返すため、非 null のフィールドをポインタにしない)。無ければ最初の選択の条件を残す (どの条件も
-//     偽ならフィールドが返らないため、ポインタにする)
-//   - サブセレクション: 選択ごとの条件が同じでなければ、条件付きの選択のサブセレクションにその選択の
-//     条件を付ける。まとめたフィールドがレスポンスにあっても、条件が偽の選択のサブフィールドは
-//     返らないため、条件の無い選択にも現れるもの以外をポインタにする
+// @skip / @include are handled as follows.
+//   - The merged field: if any selection has no condition, the conditions are removed (the server always returns
+//     the field, so a non-null field is not made a pointer). Otherwise the first selection's conditions are kept (if
+//     every condition is false the field is not returned, so it becomes a pointer)
+//   - Subselections: if the selections' conditions differ, the subselections of each conditional selection get
+//     that selection's conditions. Even when the merged field is in the response, subfields of a selection whose
+//     condition is false are not returned, so everything except what also appears in an unconditional selection
+//     becomes a pointer
 //
-// 事前条件: fields は空でなく、どれも同じ Alias を持つ。
+// Precondition: fields is not empty, and all have the same Alias.
 func mergeFields(fields []*graphql.Field) *graphql.Field {
 	first := fields[0]
 	if len(fields) == 1 {
@@ -212,7 +217,7 @@ func mergeFields(fields []*graphql.Field) *graphql.Field {
 	return &merged
 }
 
-// conditionalDirectives は @skip / @include だけを、書かれた順に返す。
+// conditionalDirectives returns only @skip / @include, in the order written.
 func conditionalDirectives(directives graphql.DirectiveList) graphql.DirectiveList {
 	var conditions graphql.DirectiveList
 	for _, directive := range directives {
@@ -224,7 +229,8 @@ func conditionalDirectives(directives graphql.DirectiveList) graphql.DirectiveLi
 	return conditions
 }
 
-// conditionKey は、@skip / @include の名前と引数を 1 つの文字列にする。同じ条件の選択は同じ文字列になる。
+// conditionKey turns the names and arguments of @skip / @include into one string. Selections with the same
+// conditions produce the same string.
 func conditionKey(directives graphql.DirectiveList) string {
 	var key strings.Builder
 	for _, directive := range conditionalDirectives(directives) {
@@ -237,9 +243,9 @@ func conditionKey(directives graphql.DirectiveList) string {
 	return key.String()
 }
 
-// withConditions は、選択セットの各フィールドに conditions (@skip / @include) を足した写しを返す。
-// インラインフラグメントは、その中の選択に足す。フラグメントスプレッドはそのまま返す (フラグメントの
-// 型はほかの選択と共有するため、条件を付けても型は変わらない)。
+// withConditions returns a copy of the selection set with conditions (@skip / @include) added to each field.
+// For inline fragments, they are added to the selections inside. Fragment spreads are returned as is (a fragment's
+// type is shared with other selections, so adding conditions would not change the type).
 func withConditions(selectionSet graphql.SelectionSet, conditions graphql.DirectiveList) graphql.SelectionSet {
 	conditioned := make(graphql.SelectionSet, 0, len(selectionSet))
 	for _, selection := range selectionSet {
@@ -260,7 +266,7 @@ func withConditions(selectionSet graphql.SelectionSet, conditions graphql.Direct
 	return conditioned
 }
 
-// withoutConditionalDirectives は @skip / @include を除いたディレクティブの写しを返す。
+// withoutConditionalDirectives returns a copy of the directives without @skip / @include.
 func withoutConditionalDirectives(directives graphql.DirectiveList) graphql.DirectiveList {
 	kept := make(graphql.DirectiveList, 0, len(directives))
 	for _, directive := range directives {
@@ -272,7 +278,7 @@ func withoutConditionalDirectives(directives graphql.DirectiveList) graphql.Dire
 	return kept
 }
 
-// mergeInlineFragment は、同じ型への 2 つのインラインフラグメントを 1 つにまとめた写しを返す。
+// mergeInlineFragment returns a copy merging two inline fragments on the same type into one.
 func mergeInlineFragment(first, later *graphql.InlineFragment) *graphql.InlineFragment {
 	merged := *first
 	merged.SelectionSet = slices.Concat(first.SelectionSet, later.SelectionSet)
@@ -280,9 +286,9 @@ func mergeInlineFragment(first, later *graphql.InlineFragment) *graphql.InlineFr
 	return &merged
 }
 
-// inlineFragmentOnEnclosingType は、型条件の無いインラインフラグメントを外側の型への条件にした
-// 写しを返す。型条件があるものはそのまま返す。型条件が無いままだと、空の名前のフィールドと型を
-// 作ってコンパイルできないコードになる。
+// inlineFragmentOnEnclosingType returns a copy of an inline fragment without a type condition, with the enclosing
+// type as its condition. Fragments with a type condition are returned as is. Without a type condition, a field and
+// a type with empty names would be created, producing code that does not compile.
 func inlineFragmentOnEnclosingType(sel *graphql.InlineFragment) *graphql.InlineFragment {
 	if sel.TypeCondition != "" || sel.ObjectDefinition == nil {
 		return sel
@@ -297,8 +303,8 @@ func inlineFragmentOnEnclosingType(sel *graphql.InlineFragment) *graphql.InlineF
 func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Selection) *Field {
 	switch sel := selection.(type) {
 	case *graphql.Field:
-		// @goFragment(type:) でフィールド選択を既存 Go 型にバインドする場合は、
-		// 選択セットを再帰せずバインド型をそのまま使う。
+		// When @goFragment(type:) binds a field selection to an existing Go type, use the bound type as is without
+		// recursing into the selection set.
 		var typeKind TypeKind
 		var t gotypes.Type
 		if baseType, _, ok := g.boundGoType(sel.Directives); ok {
@@ -306,18 +312,18 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		} else {
 			typeKind, t = g.newTypeKindAndGoType(parentTypeName, sel)
 		}
-		// @skip / @include 付きのフィールドはレスポンスから条件付きで欠落し得るため、
-		// 非null型でもポインタにして「欠落 = nil」を表現できるようにする。
-		// __typename は除く。querygen が string として switch で分岐するためで、ポインタにすると
-		// コンパイルできない。条件付きの選択をまとめると、gqlparser がその選択に注入した __typename
-		// にも条件が付く (mergeFields)。欠落したときは空文字列になり、どの枝にも一致しない。
+		// A field with @skip / @include may be conditionally missing from the response, so make it a pointer even
+		// for a non-null type, so that "missing = nil" can be expressed.
+		// __typename is excluded, because querygen switches on it as a string and a pointer would not compile.
+		// When conditional selections are merged, the __typename gqlparser injected into them also gets the
+		// conditions (mergeFields). When it is missing it becomes an empty string and matches no branch.
 		if hasConditionalDirective(sel.Directives) && sel.Name != typenameFieldName {
 			t = pointerize(t)
 		}
 		return &Field{Name: sel.Alias, Type: t, TypeKind: typeKind, PossibleTypes: nil}
 	case *graphql.FragmentSpread:
-		// @goFragment(type:) または autobind でフラグメントを既存 Go 型にバインドする
-		// 場合は、型生成せずバインド型をそのまま使う。フィールド名はバインド型名。
+		// When @goFragment(type:) or autobind binds the fragment to an existing Go type, use the bound type as is
+		// without generating a type. The field name is the bound type's name.
 		if baseType, name, ok := g.fragmentBinding(sel.Definition); ok {
 			return &Field{Name: name, Type: baseType, TypeKind: FragmentSpread, PossibleTypes: nil}
 		}
@@ -326,16 +332,17 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		namedType := g.newResponseType(sel.Name, fields)
 		return &Field{Name: sel.Name, Type: namedType, TypeKind: FragmentSpread, PossibleTypes: nil}
 	case *graphql.InlineFragment:
-		// インラインフラグメントの枝も名前付き型で生成する。匿名構造体だと利用側が値を
-		// 構築するとき Go の型同一性ルールにより json タグまで一致するリテラルを書く必要が
-		// あり、テストや変換コードが書けないため。型名は 親型名_型条件 (例:
-		// UserOperation_User_User) とする。
+		// Inline fragment branches are also generated as named types. With anonymous structs, Go's type identity
+		// rules would force users building values to write literals matching even the json tags, making tests and
+		// conversion code impractical. The type name is <parent type name>_<type condition> (e.g.
+		// UserOperation_User_User).
 		typeName := fieldTypeName(parentTypeName, sel.TypeCondition)
 		fields := g.newFields(typeName, sel.SelectionSet)
 		g.claimTypeName(typeName, fmt.Sprintf("inline fragment on %s in %s", sel.TypeCondition, parentTypeName))
 		namedType := g.newResponseType(typeName, fields)
-		// 枝に値が入るのは、レスポンスの __typename が型条件を満たす具体型のとき。interface / union への
-		// 型条件は __typename と名前が一致しないため、満たす具体型を querygen へ渡す。
+		// A branch is filled when the response's __typename is a concrete type satisfying the type condition. A type
+		// condition on an interface / union does not match __typename by name, so the satisfying concrete types are
+		// passed to querygen.
 		return &Field{
 			Name:          sel.TypeCondition,
 			Type:          gotypes.NewPointer(namedType),
@@ -343,17 +350,18 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 			PossibleTypes: g.possibleTypeNames(sel.TypeCondition, sel.ObjectDefinition),
 		}
 	}
-	// 事前条件: selection は *Field/*FragmentSpread/*InlineFragment のいずれか。
+	// Precondition: selection is one of *Field, *FragmentSpread, or *InlineFragment.
 	panic("unexpected selection type")
 }
 
-// possibleTypeNames は、型条件を満たす具体型 (レスポンスの __typename になり得る Object 型) の名前を
-// 名前順で返す。Object 型はそれ自身、interface は実装する Object 型、union はメンバーになる。
-// interface を実装する interface は __typename にならないため含めない。スキーマに無い型は nil を返す。
+// possibleTypeNames returns, sorted by name, the names of the concrete types satisfying the type condition (the
+// Object types that can be the response's __typename). For an Object type it is the type itself, for an interface
+// the Object types implementing it, and for a union its members. Interfaces implementing the interface never
+// become __typename, so they are excluded. It returns nil for a type not in the schema.
 //
-// enclosing は、インラインフラグメントを書いた位置の型 (nil なら絞り込まない)。その位置の値に
-// なり得ない具体型は除く。例えば File を返すフィールドの中の `... on Node` は、Node を実装していても
-// File を実装していない型にはならない。
+// enclosing is the type at the position where the inline fragment is written (nil means no narrowing). Concrete
+// types that cannot be the value at that position are excluded. For example, `... on Node` inside a field returning
+// File can never be a type that implements Node but not File.
 func (g *GoTypeGenerator) possibleTypeNames(typeCondition string, enclosing *graphql.Definition) []string {
 	schema := g.schema
 	definition, ok := schema.Types[typeCondition]
@@ -361,7 +369,7 @@ func (g *GoTypeGenerator) possibleTypeNames(typeCondition string, enclosing *gra
 		return nil
 	}
 
-	// 定義のポインタではなく名前で比べる (enclosing がスキーマの定義と同じ実体とは限らない)
+	// Compare by name rather than by definition pointer (enclosing is not necessarily the same object as the schema's definition).
 	var enclosingTypeNames map[string]struct{}
 	if enclosing != nil {
 		enclosingTypes := schema.GetPossibleTypes(enclosing)
@@ -392,13 +400,13 @@ const (
 	includeDirectiveName = "include"
 )
 
-// hasConditionalDirective は @skip / @include が付いているかを返す。これらはフィールドを
-// レスポンスから条件付きで欠落させ得る。
+// hasConditionalDirective reports whether @skip / @include is present. These can make a field conditionally
+// missing from the response.
 func hasConditionalDirective(directives graphql.DirectiveList) bool {
 	return directives.ForName(skipDirectiveName) != nil || directives.ForName(includeDirectiveName) != nil
 }
 
-// pointerize は型がポインタでなければポインタで包む (既にポインタならそのまま返す)。
+// pointerize wraps the type in a pointer unless it already is one (a pointer is returned as is).
 func pointerize(t gotypes.Type) gotypes.Type {
 	if _, ok := t.(*gotypes.Pointer); ok {
 		return t
@@ -425,10 +433,11 @@ func (g *GoTypeGenerator) newTypeKindAndGoType(parentTypeName string, sel *graph
 	return Object, t
 }
 
-// scalarGoType は GraphQL のスカラー的な型 (レスポンスのリーフ scalar/enum、変数の Input 型)
-// を、リスト構造を保ったまま Go 型へ変換する。リストは要素型のスライスにし、nullable なリストは
-// ポインタで包む。最内の名前付き型はモデルマップから解決し、最初の解決エラーを setErr に渡す。
-// GoTypeGenerator (リーフ) と OperationGenerator (変数) の双方が使う共有関数。
+// scalarGoType converts a scalar-like GraphQL type (a leaf scalar/enum in a response, or an Input type of a
+// variable) into a Go type, preserving the list structure. Lists become slices of the element type, and nullable
+// lists are wrapped in a pointer. The innermost named type is resolved from the model map, and the first resolution
+// error is passed to setErr. It is a shared function used by both GoTypeGenerator (leaves) and OperationGenerator
+// (variables).
 func scalarGoType(binder *typebind.Binder, models map[string]string, t *graphql.Type, setErr func(error)) gotypes.Type {
 	// Base case: named type (e.g., String, Int, Status)
 	if t.NamedType != "" {
@@ -446,7 +455,7 @@ func scalarGoType(binder *typebind.Binder, models map[string]string, t *graphql.
 		return sliceType
 	}
 
-	// 事前条件: t は NamedType かリスト(Elem)を持つ。
+	// Precondition: t has either a NamedType or a list (Elem).
 	panic(fmt.Sprintf("unexpected GraphQL type structure: %+v", t))
 }
 
@@ -477,25 +486,26 @@ func (g *GoTypeGenerator) newObjectGoType(baseType gotypes.Type, gqlType *graphq
 		return sliceType
 	}
 
-	// 事前条件: gqlType は NamedType かリスト(Elem)を持つ。
+	// Precondition: gqlType has either a NamedType or a list (Elem).
 	panic(fmt.Sprintf("unexpected GraphQL type structure: %+v", gqlType))
 }
 
-// newResponseType は、名前 typeName とフィールド fields の型を、生成する型として記録する。
-// 戻り値は、ほかの型のフィールドからこの型を参照するための go/types の型。参照の表記
-// (パッケージの修飾・ポインタ・スライス) にだけ使うため、underlying は空の struct にしている。
-// フィールドは ResponseType が持つ。
+// newResponseType records a type named typeName with fields fields as a type to generate.
+// It returns the go/types type used to refer to this type from fields of other types. It is used only for how the
+// reference is written (package qualification, pointers, slices), so its underlying type is an empty struct.
+// The fields are held by ResponseType.
 func (g *GoTypeGenerator) newResponseType(typeName string, fields Fields) gotypes.Type {
 	g.types[typeName] = &ResponseType{Name: typeName, Fields: fields.uniqueByName()}
 
 	return gotypes.NewNamed(gotypes.NewTypeName(0, g.cfg.QueryGen.Pkg(), typeName, nil), gotypes.NewStruct(nil, nil), nil)
 }
 
-// claimTypeName は、生成する型の名前 typeName を、origin (その型を生成する選択の説明) が使うものとして
-// 記録する。別の origin が同じ名前を使っていれば、最初の衝突を typeNameErr に残す。衝突を許すと、同じ
-// 名前の型を 2 回宣言してコンパイルできないコードになるか (オペレーションとフラグメントの型)、後の型が
-// 先の型を上書きして先の選択のフィールドが生成型から落ちる (g.types のキーが同じになる型)。
-// 同じフラグメントを複数回展開したときのように、同じ origin が同じ名前を使うのは衝突ではない。
+// claimTypeName records the generated type name typeName as used by origin (a description of the selection that
+// generates the type). If a different origin already uses the same name, the first collision is kept in
+// typeNameErr. Allowing collisions would either declare a type with the same name twice, producing code that does
+// not compile (types of an operation and a fragment), or let the later type overwrite the earlier one so that the
+// earlier selection's fields are dropped from the generated type (types with the same key in g.types).
+// The same origin using the same name, as when the same fragment is spread multiple times, is not a collision.
 func (g *GoTypeGenerator) claimTypeName(typeName, origin string) {
 	existing, ok := g.typeNameOrigins[typeName]
 	if !ok {
@@ -508,16 +518,16 @@ func (g *GoTypeGenerator) claimTypeName(typeName, origin string) {
 	}
 }
 
-// resolveModelType は GraphQL 型名に束縛された Go 型を、束縛の表 models ("import/path.TypeName" の形) から
-// 解決する。nullable な場合はポインタで包む。codegen 内の型解決はこの関数に集約する。
+// resolveModelType resolves the Go type bound to a GraphQL type name from the binding table models (in the form
+// "import/path.TypeName"). Nullable types are wrapped in a pointer. Type resolution in codegen is centralized here.
 func resolveModelType(binder *typebind.Binder, models map[string]string, typeName string, nonNull bool) (gotypes.Type, error) {
 	binding := models[typeName]
 	if binding == "" {
-		// UC1 (generate.model.file 未指定) で enum / input が bind.type.packages / @goModel の
-		// いずれにも束縛されていないと到達する。panic ではなく原因と対処を示すエラーで失敗させる。
+		// Reached in UC1 (generate.model.file not set) when an enum / input is bound by neither
+		// bind.type.packages nor @goModel. Fail with an error showing the cause and the fix, not a panic.
 		err := fmt.Errorf("no Go model is bound for GraphQL type %q: generate it by setting generate.model.file, or bind it via bind.type.packages / @goModel", typeName)
-		// 束縛先のパッケージを読み込めていないと、そのパッケージの型はどれも束縛されずにここへ届く。
-		// 束縛先に型が無いという設定の不備と見分けられるよう、読み込みのエラーを添える。
+		// If a bound package could not be loaded, none of its types get bound and they arrive here.
+		// Attach the load errors so this can be told apart from a configuration mistake where the bound package lacks the type.
 		if loadErr := binder.LoadErrors(); loadErr != nil {
 			err = fmt.Errorf("%w (%w)", err, loadErr)
 		}
@@ -536,13 +546,13 @@ func resolveModelType(binder *typebind.Binder, models map[string]string, typeNam
 	return goType, nil
 }
 
-// boundGoType は @goFragment(type:) ディレクティブがあればバインド先の Go 型と
-// その非修飾名を返す。フラグメントやフィールド選択を既存 Go 型にバインドするために使う。
+// boundGoType returns the bound Go type and its unqualified name if there is a @goFragment(type:) directive.
+// It is used to bind fragments and field selections to existing Go types.
 //
-// 戻り値:
-//   - gotypes.Type: バインド先の Go 型（要素型。リスト/NonNull の包みは呼び出し側で行う）
-//   - string: バインド先型の非修飾名（フィールド名に使う）
-//   - bool: @goFragment が付いている場合は true
+// Return values:
+//   - gotypes.Type: the bound Go type (the element type; wrapping in list/NonNull is done by the caller)
+//   - string: the unqualified name of the bound type (used as the field name)
+//   - bool: true if @goFragment is present
 func (g *GoTypeGenerator) boundGoType(directives graphql.DirectiveList) (gotypes.Type, string, bool) {
 	directive := directives.ForName(goFragmentDirectiveName)
 	if directive == nil {
@@ -575,11 +585,11 @@ func (g *GoTypeGenerator) boundGoType(directives graphql.DirectiveList) (gotypes
 	return goType, goTypeName(goType), true
 }
 
-// autobindFragment は gqlgen の autobind のクエリ版。bind.fragment.packages に指定した
-// パッケージに fragment 名と同名の型があれば、その Go 型とその非修飾名を返す。
-// @goFragment(type:) と違い、クエリに書かず YAML 設定だけでフラグメントを既存 Go 型に
-// バインドできる。戻り値は boundGoType と同じ（バインド先 Go 型、フィールド名、
-// 見つかったか）。
+// autobindFragment is the query counterpart of gqlgen's autobind. If a package listed in bind.fragment.packages
+// has a type with the same name as the fragment, it returns that Go type and its unqualified name.
+// Unlike @goFragment(type:), it binds a fragment to an existing Go type through the YAML configuration alone,
+// without writing anything in the query. The return values are the same as boundGoType (bound Go type, field name,
+// whether it was found).
 func (g *GoTypeGenerator) autobindFragment(fragmentName string) (gotypes.Type, string, bool) {
 	for _, pkgPath := range g.cfg.FragmentAutobind {
 		goType, err := g.binder.FindType(pkgPath, fragmentName)
@@ -597,9 +607,9 @@ func (g *GoTypeGenerator) autobindFragment(fragmentName string) (gotypes.Type, s
 	return nil, "", false
 }
 
-// fragmentBinding はフラグメントスプレッドをバインドする既存 Go 型を返す。
-// 明示的な @goFragment(type:) ディレクティブを優先し、無ければ autobind による
-// 名前一致を試す。どちらにも該当しなければ ok=false を返し、呼び出し側で型を生成する。
+// fragmentBinding returns the existing Go type a fragment spread is bound to.
+// An explicit @goFragment(type:) directive takes precedence; otherwise it tries a name match via autobind. If
+// neither applies, it returns ok=false and the caller generates the type.
 func (g *GoTypeGenerator) fragmentBinding(def *graphql.FragmentDefinition) (gotypes.Type, string, bool) {
 	if baseType, name, ok := g.boundGoType(def.Directives); ok {
 		return baseType, name, true
@@ -635,35 +645,36 @@ const (
 	InlineFragment TypeKind = "InlineFragment"
 )
 
-// typenameFieldName は interface / union を判別する GraphQL メタフィールド。gqlparser は注入された
-// __typename を nullable な String で束縛するが、__typename は常に存在する非 null なので string で生成する。
+// typenameFieldName is the GraphQL meta-field that discriminates interfaces / unions. gqlparser binds the injected
+// __typename as a nullable String, but __typename is always present and non-null, so it is generated as string.
 const typenameFieldName = "__typename"
 
-// Field は、レスポンスの型のフィールド 1 つを表す。選択セットの選択 1 つにあたる。
+// Field represents one field of a response type. It corresponds to one selection in a selection set.
 type Field struct {
-	// Name は選択の名前。フィールドは別名 (別名が無ければフィールド名)、フラグメントスプレッドは
-	// フラグメント名 (既存の Go 型に束縛したときはその型名)、インラインフラグメントは型条件の型名
+	// Name is the selection's name: for a field, its alias (or the field name if there is no alias); for a fragment
+	// spread, the fragment name (or the type name when bound to an existing Go type); for an inline fragment, the
+	// type name of its type condition.
 	Name string
-	// Type は Go のフィールドの型
+	// Type is the Go type of the field.
 	Type gotypes.Type
-	// TypeKind は選択の種類
+	// TypeKind is the kind of selection.
 	TypeKind TypeKind
-	// PossibleTypes は、インラインフラグメントの型条件を満たす具体型 (レスポンスの __typename に
-	// なり得る Object 型) の名前。名前順に並べる。インラインフラグメントでなければ nil
+	// PossibleTypes are the names of the concrete types satisfying the inline fragment's type condition (the Object
+	// types that can be the response's __typename), sorted by name. nil unless this is an inline fragment.
 	PossibleTypes []string
 }
 
-// GoName は Go のフィールド名を返す。
+// GoName returns the Go field name.
 //
-// フラグメントも名前付きのフィールドにし、埋め込まない。埋め込むと Go のフィールド昇格で
-// 複数のフラグメントの同名のフィールドが曖昧になり (ambiguous selector)、利用者が t.Field を
-// 読めなくなるため。アクセスは常に t.<FragmentName>.Field となる。
+// Fragments are also named fields, not embedded. Embedding would make same-named fields of multiple fragments
+// ambiguous under Go's field promotion (ambiguous selector), and users could not read t.Field. Access is always
+// t.<FragmentName>.Field.
 func (r *Field) GoName() string {
 	return gosrc.ToGo(r.Name)
 }
 
-// IsFragment は、フラグメントスプレッドかインラインフラグメントかを返す。フラグメントのフィールドは、
-// レスポンスの JSON に対応するメンバーを持たず、親と同じ JSON オブジェクトからデコードする。
+// IsFragment reports whether this is a fragment spread or an inline fragment. Fragment fields have no
+// corresponding member in the response JSON and are decoded from the same JSON object as the parent.
 func (r *Field) IsFragment() bool {
 	return r.TypeKind == FragmentSpread || r.TypeKind == InlineFragment
 }
@@ -671,8 +682,8 @@ func (r *Field) IsFragment() bool {
 type Fields []*Field
 
 func (fs Fields) uniqueByName() Fields {
-	// 異なるセレクション名でも Go フィールド名が衝突し得るため、Go 名ごとに 1 つにまとめる
-	// (Go の struct は同じ名前のフィールドを持てない。衝突は checkGoNameCollision がエラーにする)
+	// Different selection names can collide on the Go field name, so keep one per Go name
+	// (a Go struct cannot have two fields with the same name; checkGoNameCollision reports collisions as errors).
 	fieldMapByName := make(map[string]*Field, len(fs))
 	for _, field := range fs {
 		fieldMapByName[field.GoName()] = field
@@ -682,12 +693,12 @@ func (fs Fields) uniqueByName() Fields {
 	})
 }
 
-// checkGoNameCollision は、異なる選択が同じ Go フィールド名に変換される衝突を検出する
-// (例: foo_bar と fooBar はどちらも FooBar になる)。選択の種類 (フィールド・インラインフラグメント・
-// フラグメントスプレッド) が違えば、名前が同じでも異なる選択として扱う (例: 別名 Item のフィールドと
-// `... on Item` はどちらも Item になる)。uniqueByName は Go 名ごとに 1 つしか残さないため、衝突を
-// 許すと選択が生成型から落ちる。衝突はクエリ側で別名を付けるかフラグメントの名前を変えることでしか
-// 解消できないため、エラーとして報告する。
+// checkGoNameCollision detects collisions where different selections convert to the same Go field name
+// (e.g. foo_bar and fooBar both become FooBar). Selections of different kinds (field, inline fragment, fragment
+// spread) are treated as different selections even with the same name (e.g. a field aliased Item and
+// `... on Item` both become Item). uniqueByName keeps only one per Go name, so allowing collisions would drop
+// selections from the generated type. A collision can only be resolved in the query, by adding an alias or renaming
+// a fragment, so it is reported as an error.
 func (fs Fields) checkGoNameCollision(parentTypeName string) error {
 	selectionsByGoName := make(map[string][]string, len(fs))
 	for _, field := range fs {
@@ -710,7 +721,7 @@ func (fs Fields) checkGoNameCollision(parentTypeName string) error {
 	return nil
 }
 
-// selectionLabel は、エラーメッセージで選択を示す文字列を返す (例: field foo_bar・inline fragment on Item)。
+// selectionLabel returns the string identifying the selection in error messages (e.g. field foo_bar, inline fragment on Item).
 func (r *Field) selectionLabel() string {
 	switch r.TypeKind {
 	case FragmentSpread:
@@ -722,13 +733,13 @@ func (r *Field) selectionLabel() string {
 	}
 }
 
-// goFragmentDirectiveName / goFragmentArgType は @goFragment(type:) の名前。
+// goFragmentDirectiveName / goFragmentArgType are the names in @goFragment(type:).
 const (
 	goFragmentDirectiveName = "goFragment"
 	goFragmentArgType       = "type"
 )
 
-// goTypeName はバインド先 Go 型の非修飾名を返す（フィールド名に使う）。
+// goTypeName returns the unqualified name of the bound Go type (used as the field name).
 func goTypeName(t gotypes.Type) string {
 	if named, ok := t.(*gotypes.Named); ok {
 		return named.Obj().Name()

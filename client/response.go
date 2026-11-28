@@ -161,7 +161,7 @@ func unmarshalResponse(respBody []byte, out any) error {
 		}
 		switch name.String() {
 		case "data":
-			// ReadValue の戻り値は次の読み取りで無効化されうるためクローンして保持する。
+			// The value returned by ReadValue may be invalidated by the next read, so keep a copy.
 			val, err := dec.ReadValue()
 			if err != nil {
 				return fmt.Errorf("failed to decode response data: %w", err)
@@ -178,9 +178,8 @@ func unmarshalResponse(respBody []byte, out any) error {
 		}
 	}
 
-	// 閉じ括弧を読み、トップレベルのオブジェクトの後ろに何も続かないことを確かめる。
-	// 続きがある本文は GraphQL のレスポンスとして壊れているため、先頭のオブジェクトだけを
-	// 採用して成功にしない。
+	// Read the closing brace and check that nothing follows the top-level object. A body with trailing content
+	// is a broken GraphQL response, so do not succeed by adopting only the first object.
 	if _, err := dec.ReadToken(); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
 	}
@@ -192,8 +191,8 @@ func unmarshalResponse(respBody []byte, out any) error {
 		return errors.New("failed to decode response: unexpected token after top-level value")
 	}
 
-	// GraphQL errors があれば最優先で返す。data は best-effort で out に展開して
-	// 部分データを保持する（型不一致でも errors をデコードエラーで握り潰さない）。
+	// GraphQL errors take top priority. data is decoded into out on a best-effort basis to keep partial data
+	// (a type mismatch does not swallow the errors behind a decode error).
 	if len(errs) > 0 {
 		if dataRaw != nil {
 			_ = json.Unmarshal(dataRaw, out)

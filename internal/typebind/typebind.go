@@ -1,8 +1,7 @@
-// Package typebind は autobind と Go 型解決のための軽量パッケージローダ。
-// gqlgen の binder は NeedSyntax | NeedTypesInfo を含むモードでロードするため
-// 対象パッケージのソース構文解析と型検査が走るが、gqlgenc が必要とするのは
-// 「import パス + 型名 -> types.Type」の解決だけなので、NeedTypes (export data)
-// のみでロードする。
+// Package typebind is a lightweight package loader for autobind and Go type resolution.
+// gqlgen's binder loads with a mode that includes NeedSyntax | NeedTypesInfo, which parses and type-checks the
+// source of the target packages, but gqlgenc only needs to resolve "import path + type name -> types.Type", so it
+// loads with NeedTypes (export data) only.
 package typebind
 
 import (
@@ -16,21 +15,21 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/gosrc"
 )
 
-// ErrTypeNotFound は、束縛先のパッケージに、指定した名前の型が無いことを表す。
+// ErrTypeNotFound means the bound package has no type with the given name.
 var ErrTypeNotFound = errors.New("unable to find type")
 
-// パッケージを持たない束縛 ("map[string]any"・"any") の Go 型
+// Go types for bindings without a package ("map[string]any", "any").
 var (
 	mapType = types.NewMap(types.Typ[types.String], types.Universe.Lookup("any").Type())
 	anyType = types.Universe.Lookup("any").Type()
 )
 
-// loadMode は export data から型情報だけを読むモード。NeedSyntax を含めないことで
-// x/tools はソースを型検査せず、go list -export が生成した export data を使う。NeedModule は、
-// autobind のパッケージが存在するか (どのモジュールにも属さないパッケージでないか) を確かめるために使う。
+// loadMode reads only type information from export data. Without NeedSyntax, x/tools does not type-check the
+// source and uses the export data produced by go list -export. NeedModule is used to check whether an autobind
+// package exists (that it is not a package belonging to no module).
 const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedTypes | packages.NeedModule
 
-// Binder は import パスごとのロード済みパッケージを保持する。スレッドセーフではない。
+// Binder holds the loaded packages by import path. It is not thread-safe.
 type Binder struct {
 	pkgs      map[string]*packages.Package
 	dirToPath map[string]string
@@ -41,16 +40,16 @@ func New() *Binder {
 	return &Binder{pkgs: map[string]*packages.Package{}, dirToPath: map[string]string{}}
 }
 
-// SetFallback は自前キャッシュに無いパッケージの解決先を設定する。gqlgen の
-// Packages.LoadWithTypes を渡すことで、gqlgen が Init でロード済みのパッケージ
-// (graphql / introspection / named 束縛先) を二重ロードせずに再利用する。
+// SetFallback sets where to resolve packages that are not in the binder's own cache. Passing gqlgen's
+// Packages.LoadWithTypes reuses the packages gqlgen already loaded in Init (graphql / introspection / the
+// bound types of named bindings) without loading them twice.
 func (b *Binder) SetFallback(fallback func(importPath string) *packages.Package) {
 	b.fallback = fallback
 }
 
-// Evict は importPath のパッケージをキャッシュから外す。EvictDir と違い、
-// ロード失敗の負キャッシュ (nil エントリ) も外せる。生成でファイルが書き換わった
-// パッケージを、同一 config 内の後続処理が生成後の状態で再ロードするために使う。
+// Evict removes the package importPath from the cache. Unlike EvictDir, it can also remove the negative cache
+// entry (nil) of a failed load. It is used so that later processing within the same config reloads, in its
+// post-generation state, a package whose files were rewritten by generation.
 func (b *Binder) Evict(importPath string) {
 	pkg, ok := b.pkgs[importPath]
 	if !ok {
@@ -62,8 +61,8 @@ func (b *Binder) Evict(importPath string) {
 	}
 }
 
-// EvictDir は dir のパッケージをキャッシュから外す。生成でファイルが書き換わった
-// パッケージを、後続の config が束縛するときに生成後の状態で再ロードさせるため。
+// EvictDir removes the package in dir from the cache, so that a later config binding a package whose files were
+// rewritten by generation reloads it in its post-generation state.
 func (b *Binder) EvictDir(dir string) {
 	path, ok := b.dirToPath[dir]
 	if !ok {
@@ -73,7 +72,7 @@ func (b *Binder) EvictDir(dir string) {
 	delete(b.dirToPath, dir)
 }
 
-// Load は未ロードの import パスをまとめて1回の go list でロードしてキャッシュする。
+// Load loads the import paths not yet loaded with a single go list and caches them.
 func (b *Binder) Load(importPaths ...string) error {
 	missing := make([]string, 0, len(importPaths))
 	seen := make(map[string]bool, len(importPaths))
@@ -100,7 +99,7 @@ func (b *Binder) Load(importPaths ...string) error {
 			b.dirToPath[pkg.Dir] = pkg.PkgPath
 		}
 	}
-	// 見つからなかったパスにも nil を記録して再ロードを防ぐ
+	// Record nil for paths that were not found, too, to prevent reloading them.
 	for _, path := range missing {
 		if _, ok := b.pkgs[path]; !ok {
 			b.pkgs[path] = nil
@@ -110,16 +109,16 @@ func (b *Binder) Load(importPaths ...string) error {
 	return nil
 }
 
-// FindTypeFromName は "import/path.TypeName" 形式の束縛文字列を types.Type に解決する。
+// FindTypeFromName resolves a binding string of the form "import/path.TypeName" to a types.Type.
 func (b *Binder) FindTypeFromName(name string) (types.Type, error) {
 	pkgPath, typeName := pkgAndType(name)
 
 	return b.FindType(pkgPath, typeName)
 }
 
-// FindType は gqlgen の Binder.FindType と同じ規則で型を解決する。
-// Marshal<TypeName> 関数が存在する場合はその第1引数の型を優先する
-// (graphql.String などの関数ベース marshaler の束縛)。
+// FindType resolves a type with the same rules as gqlgen's Binder.FindType.
+// If a Marshal<TypeName> function exists, the type of its first parameter takes precedence
+// (bindings to function-based marshalers such as graphql.String).
 func (b *Binder) FindType(pkgPath, typeName string) (types.Type, error) {
 	if pkgPath == "" {
 		switch typeName {
@@ -143,7 +142,7 @@ func (b *Binder) FindType(pkgPath, typeName string) (types.Type, error) {
 		obj = scope.Lookup(typeName)
 	}
 	if obj == nil {
-		// 読み込みエラーのあるパッケージは型を 1 つも持たないため、型が無い原因として添える
+		// A package with load errors has no types at all, so attach the errors as the reason the type is missing.
 		return nil, fmt.Errorf("%w: %s.%s%s", ErrTypeNotFound, pkgPath, typeName, loadErrorsNote(pkg))
 	}
 
@@ -155,13 +154,13 @@ func (b *Binder) FindType(pkgPath, typeName string) (types.Type, error) {
 	return t, nil
 }
 
-// AutobindType は、スキーマの型 schemaTypeName と同じ名前 (または Go の名前へ直した名前) の Go 型を
-// autobind パッケージから順に探し、最初に見つけた型を "import/path.TypeName" の形で返す。
-// どのパッケージにも無ければ空文字を返す。探し方は gqlgen の Config.autobind と同じである。
+// AutobindType searches the autobind packages in order for a Go type with the same name as the schema type
+// schemaTypeName (or the name converted to a Go name), and returns the first one found in the form
+// "import/path.TypeName". It returns an empty string if no package has it. The search works the same as gqlgen's
+// Config.autobind.
 //
-// 存在しない import パス (どのモジュールにも属さないパッケージ) は、型を 1 つも持たない空の
-// パッケージとしてロードされ、どの型も束縛されないまま生成が成功してしまう。gqlgen の autobind と
-// 同じく、エラーにする。
+// A nonexistent import path (a package belonging to no module) is loaded as an empty package with no types, and
+// generation would succeed without binding any type. As in gqlgen's autobind, it is an error.
 func (b *Binder) AutobindType(schemaTypeName string, autobindPkgs []string) (string, error) {
 	for _, path := range autobindPkgs {
 		pkg, err := b.modulePkg(path)
@@ -179,9 +178,9 @@ func (b *Binder) AutobindType(schemaTypeName string, autobindPkgs []string) (str
 	return "", nil
 }
 
-// QualifyShortBinding は、"パッケージ名.型名" の短縮形の束縛 binding を autobind パッケージから探し、
-// "import/path.TypeName" の形にして返す。binding が短縮形でないとき (import パスを含む・パッケージ名が
-// 無い) と、当てはまる型が無いときは、false を返す。
+// QualifyShortBinding looks up the short-form binding "packagename.TypeName" in the autobind packages and
+// returns it in the form "import/path.TypeName". It returns false when binding is not in short form (it contains
+// an import path or has no package name) and when no matching type exists.
 func (b *Binder) QualifyShortBinding(binding string, autobindPkgs []string) (string, bool) {
 	pkgName, typeName := pkgAndType(binding)
 	if pkgName == "" || strings.Contains(pkgName, "/") {
@@ -201,9 +200,9 @@ func (b *Binder) QualifyShortBinding(binding string, autobindPkgs []string) (str
 	return "", false
 }
 
-// RequireModules は、import パス importPaths のパッケージのうち、読み込めないもの・どのモジュールにも
-// 属さないもの (存在しない import パス) があればエラーを返す。autobind (bind.type.packages・
-// bind.fragment.packages) のパッケージを、束縛を探す前に確かめるために使う。
+// RequireModules returns an error if any of the packages at importPaths cannot be loaded or belongs to no module
+// (a nonexistent import path). It is used to check the autobind packages (bind.type.packages,
+// bind.fragment.packages) before looking up bindings.
 func (b *Binder) RequireModules(importPaths []string) error {
 	for _, path := range importPaths {
 		if _, err := b.modulePkg(path); err != nil {
@@ -214,9 +213,9 @@ func (b *Binder) RequireModules(importPaths []string) error {
 	return nil
 }
 
-// modulePkg は、autobind のパッケージ importPath を返す。存在しない import パスは、型を 1 つも持たない
-// 空のパッケージとしてロードされ、どの型も束縛されないまま生成が成功してしまうため、gqlgen の
-// autobind と同じく、どのモジュールにも属さないパッケージはエラーにする。
+// modulePkg returns the autobind package importPath. A nonexistent import path is loaded as an empty package with
+// no types, and generation would succeed without binding any type, so, as in gqlgen's autobind, a package that
+// belongs to no module is an error.
 func (b *Binder) modulePkg(importPath string) (*packages.Package, error) {
 	pkg, err := b.pkg(importPath)
 	if err == nil && pkg.Module == nil {
@@ -252,7 +251,7 @@ func (b *Binder) pkg(importPath string) (*packages.Package, error) {
 	return pkg, nil
 }
 
-// pkgAndType は "import/path.TypeName" を import パスと型名に分割する。
+// pkgAndType splits "import/path.TypeName" into the import path and the type name.
 func pkgAndType(name string) (string, string) {
 	pkgPath, typeName, found := strings.CutLast(name, ".")
 	if !found {

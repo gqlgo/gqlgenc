@@ -13,59 +13,60 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/config"
 )
 
-// outputBackupSuffix は、生成の間だけ退避する前回の出力ファイルの接尾辞。.go で終わらないため、
-// 生成中のパッケージのロードは退避したファイルを読まない (出力を消したのと同じに見える)。
+// outputBackupSuffix is the suffix of a previous output file backed up only while generating. Because it does
+// not end in .go, loading packages during generation does not read the backed-up file (it looks the same as
+// if the output had been deleted).
 const outputBackupSuffix = ".gqlgenc.bak"
 
-// outputBackupState は、1 つの出力ファイルの生成中の状態を表す。
+// outputBackupState represents the state of one output file during generation.
 //
 //	backupOutput ──▶ PreviousSaved ──commit──▶ Committed
 //	            └──▶ NoPrevious    ──restore─▶ Restored
 //
-// PreviousSaved と NoPrevious は未確定の状態で、それぞれ 1 回だけ Committed か Restored へ進む。
-// commit と restore は、失敗したときに状態を変えない。そのため失敗の後でも restore をやり直せる。
+// PreviousSaved and NoPrevious are unsettled states; each moves exactly once to Committed or Restored.
+// commit and restore do not change the state when they fail, so restore can be retried after a failure.
 type outputBackupState int
 
 const (
-	// outputBackupStatePreviousSaved は、前回の出力を bakPath に退避してある状態。
+	// outputBackupStatePreviousSaved means the previous output has been backed up to bakPath.
 	outputBackupStatePreviousSaved outputBackupState = iota + 1
-	// outputBackupStateNoPrevious は、退避する前回の出力が無かった状態。
+	// outputBackupStateNoPrevious means there was no previous output to back up.
 	outputBackupStateNoPrevious
-	// outputBackupStateCommitted は、生成の結果を採用した状態。
+	// outputBackupStateCommitted means the generated result has been adopted.
 	outputBackupStateCommitted
-	// outputBackupStateRestored は、前回の出力を元へ戻した状態。
+	// outputBackupStateRestored means the previous output has been restored.
 	outputBackupStateRestored
 )
 
-// isSettled は、commit か restore を終えた状態かを返す。
+// isSettled reports whether commit or restore has finished.
 func (s outputBackupState) isSettled() bool {
 	return s == outputBackupStateCommitted || s == outputBackupStateRestored
 }
 
-// outputBackup は、生成の間だけ退避した 1 つの出力ファイルを表す。
+// outputBackup represents one output file backed up only while generating.
 type outputBackup struct {
 	path    string
 	bakPath string
 	state   outputBackupState
 }
 
-// backupOutputs は、設定された出力ファイル (model・query・client) をそれぞれ退避する。
+// backupOutputs backs up each configured output file (model, query, client).
 //
-// 生成の前に出力を出力先から外すのは、出力先のパッケージを束縛先としてロードするときに、
-// 前回の生成物の型を手書きの型として拾わないためである。消さずに退避することで、
-// 生成が失敗したときに前回の出力を戻せる。
+// The outputs are moved out of the output locations before generation so that loading an output package as a
+// binding target does not pick up types from the previous generated code as hand-written types. Backing them
+// up instead of deleting them lets the previous outputs be restored when generation fails.
 //
-// 事前条件: 作業ディレクトリが、出力ファイルの相対パスの基準になっている。
-// 事後条件: 成功したら、設定された出力ファイルは出力先に無い。失敗したら、それまでに退避した
-// 出力を元へ戻してからエラーを返す。
+// Precondition: the working directory is the base of the output files' relative paths.
+// Postcondition: on success, the configured output files are not in the output locations. On failure, the
+// outputs backed up so far are restored before the error is returned.
 func backupOutputs(cfg *config.Config, cache *packageCache) ([]*outputBackup, error) {
 	outputs := outputConfigs(cfg)
 	backups := make([]*outputBackup, 0, len(outputs))
 
 	for _, output := range outputs {
-		// 出力先のパッケージをキャッシュから外す。複数の設定を 1 プロセスで処理するとき、前の設定が
-		// このパッケージを退避前のファイル込みでロードしていることがある。そのキャッシュを使い続けると、
-		// 退避した前回の生成物の型を束縛先の型として拾ってしまう。
+		// Evict the output package from the cache. When one process handles multiple configurations, an earlier
+		// configuration may have loaded this package including the files before the backup. Keeping that cache
+		// would pick up the types of the backed-up previous generated code as bound types.
 		cache.evict(output)
 
 		backup, err := backupOutput(output.Filename)
@@ -83,14 +84,14 @@ func backupOutputs(cfg *config.Config, cache *packageCache) ([]*outputBackup, er
 	return backups, nil
 }
 
-// backupOutput は、path のファイルを path + outputBackupSuffix へ退避する。
+// backupOutput backs up the file at path to path + outputBackupSuffix.
 //
-// 退避したファイルは commit か restore でしか消えない。開始時に残っている退避ファイルは、
-// どちらも終えずに中断した実行が残したもので、最後に成功した出力を保持している。そのとき
-// 出力先にあるファイルは中断した実行の書きかけなので、退避ファイルをそれで上書きせずに消し、
-// 残っていた退避ファイルを前回の出力として扱う。
+// A backup file disappears only through commit or restore. A backup file present at the start was left by a run
+// interrupted before doing either, and it holds the last successful output. The file in the output location at
+// that point is a partial write of the interrupted run, so it is removed rather than overwriting the backup
+// file, and the remaining backup file is treated as the previous output.
 //
-// 事後条件: 成功したら path にファイルは無い。前回の出力があれば bakPath にだけある。
+// Postcondition: on success, there is no file at path. If there was a previous output, it exists only at bakPath.
 func backupOutput(path string) (*outputBackup, error) {
 	backup := &outputBackup{
 		path:    path,
@@ -115,7 +116,7 @@ func backupOutput(path string) (*outputBackup, error) {
 
 	if err := os.Rename(backup.path, backup.bakPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			// 前回の出力が無い (初回の生成)
+			// There is no previous output (first generation).
 			return backup, nil
 		}
 
@@ -127,11 +128,11 @@ func backupOutput(path string) (*outputBackup, error) {
 	return backup, nil
 }
 
-// restoreOutputBackups は、未確定の退避をすべて元へ戻す (退避した順の逆順)。確定済みの退避には
-// 何もしないため、commit の後や 2 回目の呼び出しは何も変えない。
+// restoreOutputBackups restores every unsettled backup (in the reverse order of backing up). It does nothing to
+// settled backups, so calling it after commit or a second time changes nothing.
 //
-// 事後条件: 成功したら、未確定だった退避のうち前回の出力があったものは出力先に戻っていて、
-// 退避ファイルは残っていない。
+// Postcondition: on success, each previously unsettled backup that had a previous output is back in its output
+// location, and no backup files remain.
 func restoreOutputBackups(backups []*outputBackup) error {
 	errs := make([]error, 0, len(backups))
 
@@ -144,19 +145,19 @@ func restoreOutputBackups(backups []*outputBackup) error {
 	return errors.Join(errs...)
 }
 
-// restore は前回の出力を元へ戻し、未確定の退避を Restored にする。確定済みの退避には何もしない。
-// 失敗したときは状態を変えない。
+// restore restores the previous output and moves an unsettled backup to Restored. It does nothing to a settled
+// backup. It does not change the state when it fails.
 func (b *outputBackup) restore() error {
 	switch b.state {
 	case outputBackupStateCommitted, outputBackupStateRestored:
 		return nil
 	case outputBackupStateNoPrevious:
-		// 前回の出力が無かったので、生成が書いた (書きかけの) ファイルを消す
+		// There was no previous output, so remove the (possibly partial) file written by generation.
 		if err := os.Remove(b.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove partial output: %w", err)
 		}
 	case outputBackupStatePreviousSaved:
-		// Rename は書きかけの出力を置き換える。退避ファイルが既に無ければ、出力先には触らない
+		// Rename replaces the partial output. If the backup file is already gone, leave the output location alone.
 		if err := os.Rename(b.bakPath, b.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("restore output: %w", err)
 		}
@@ -169,31 +170,32 @@ func (b *outputBackup) restore() error {
 	return nil
 }
 
-// outputCommitAction は、1 つの出力の commit がファイルに対して行うこと。どのファイルにも
-// 触る前に、すべての出力について決める。
+// outputCommitAction is what committing one output does to the files. It is decided for every output before
+// touching any file.
 type outputCommitAction int
 
 const (
-	// outputCommitActionNone は、片付ける退避ファイルが無い (前回の出力が無かったか、確定済み)。
+	// outputCommitActionNone means there is no backup file to clean up (no previous output, or already settled).
 	outputCommitActionNone outputCommitAction = iota + 1
-	// outputCommitActionDropBackup は、生成が出力先にファイルを残さなかったので、退避ファイルを消す。
+	// outputCommitActionDropBackup removes the backup file because generation left no file in the output location.
 	outputCommitActionDropBackup
-	// outputCommitActionKeepPrevious は、生成した内容が退避ファイルと同じなので、退避ファイルを
-	// 出力先へ戻す (前回の更新時刻を保つ)。
+	// outputCommitActionKeepPrevious moves the backup file back to the output location because the generated
+	// content is identical to it (keeping the previous modification time).
 	outputCommitActionKeepPrevious
-	// outputCommitActionKeepGenerated は、生成した内容が退避ファイルと違うので、退避ファイルを消す。
+	// outputCommitActionKeepGenerated removes the backup file because the generated content differs from it.
 	outputCommitActionKeepGenerated
 )
 
-// commitOutputBackups は生成の結果を採用する。生成した内容が前回と同じ出力は前回のファイルを
-// 戻して更新時刻を保ち、違う出力は生成したファイルを残す。
+// commitOutputBackups adopts the generated result. For outputs whose generated content is identical to the
+// previous one, it restores the previous file to keep its modification time; for outputs that differ, it keeps
+// the generated file.
 //
-// 一部の出力だけが採用されて残りが戻る状態を避けるため、2 段階で行う。まずすべての出力を
-// 確かめて読み、全部が通ってから退避ファイルを消すか戻す。
+// It works in two phases to avoid adopting only some outputs while the rest are restored: it first checks and
+// reads every output, and only after all of them pass does it remove or restore the backup files.
 //
-// 事前条件: 生成 (removePackageClauseOnlyModel を含む) が終わっている。
-// 事後条件: 成功したら、すべての退避が確定していて退避ファイルは残っていない。出力を確かめる
-// 段階で失敗したら、どの退避も確定しておらず、どのファイルも変えていない。
+// Precondition: generation (including removePackageClauseOnlyModel) has finished.
+// Postcondition: on success, every backup is settled and no backup files remain. If it fails in the checking
+// phase, no backup is settled and no file has been changed.
 func commitOutputBackups(backups []*outputBackup) error {
 	actions := make([]outputCommitAction, 0, len(backups))
 
@@ -215,7 +217,7 @@ func commitOutputBackups(backups []*outputBackup) error {
 	return nil
 }
 
-// planCommit は、commit がこの出力に対して行うことを、ファイルを変えずに決める。
+// planCommit decides what commit does to this output, without changing any file.
 func (b *outputBackup) planCommit() (outputCommitAction, error) {
 	if b.state != outputBackupStatePreviousSaved {
 		return outputCommitActionNone, nil
@@ -224,7 +226,7 @@ func (b *outputBackup) planCommit() (outputCommitAction, error) {
 	generated, err := os.ReadFile(b.path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			// 宣言の無い model ファイルを消した場合など、生成が出力先に何も残さなかった
+			// Generation left nothing in the output location, e.g. a model file without declarations was removed.
 			return outputCommitActionDropBackup, nil
 		}
 
@@ -243,10 +245,10 @@ func (b *outputBackup) planCommit() (outputCommitAction, error) {
 	return outputCommitActionKeepGenerated, nil
 }
 
-// applyCommit は planCommit が決めたことを行い、未確定の退避を Committed にする。確定済みの
-// 退避には何もしない。失敗したときは状態を変えないため、restore で前回の出力を戻せる。
+// applyCommit performs what planCommit decided and moves an unsettled backup to Committed. It does nothing to a
+// settled backup. It does not change the state when it fails, so restore can still bring back the previous output.
 //
-// 事前条件: action は b.planCommit がエラー無しで返した値で、その後ファイルは変わっていない。
+// Precondition: action is the value b.planCommit returned without error, and the files have not changed since.
 func (b *outputBackup) applyCommit(action outputCommitAction) error {
 	if b.state.isSettled() {
 		return nil
@@ -259,7 +261,7 @@ func (b *outputBackup) applyCommit(action outputCommitAction) error {
 			return fmt.Errorf("remove output backup: %w", err)
 		}
 	case outputCommitActionKeepPrevious:
-		// Rename は生成したファイルを置き換え、前回の更新時刻を保つ
+		// Rename replaces the generated file and keeps the previous modification time.
 		if err := os.Rename(b.bakPath, b.path); err != nil {
 			return fmt.Errorf("restore unchanged output: %w", err)
 		}
@@ -272,11 +274,11 @@ func (b *outputBackup) applyCommit(action outputCommitAction) error {
 	return nil
 }
 
-// removePackageClauseOnlyModel は、宣言が 1 つも無い (package 句だけの) model ファイルを消す。
+// removePackageClauseOnlyModel removes a model file that has no declarations (only a package clause).
 //
-// gqlgen の modelgen は、生成する型があるかを判定した後で gqlgenc の使用フィルタを呼ぶ。
-// フィルタがすべての型を除くと package 句だけのファイルが書かれるため、model を生成しない
-// 場合と同じ出力になるようにそのファイルを消す。
+// gqlgen's modelgen calls gqlgenc's usage filter after deciding whether there are types to generate. When the
+// filter excludes every type, a file with only a package clause is written, so the file is removed to produce the
+// same output as when no model is generated.
 func removePackageClauseOnlyModel(cfg *config.Config, cache *packageCache) error {
 	model := &cfg.ModelGen
 	if !model.IsDefined() || !isPackageClauseOnly(model.Filename) {
@@ -287,14 +289,14 @@ func removePackageClauseOnlyModel(cfg *config.Config, cache *packageCache) error
 		return fmt.Errorf("remove empty model file: %w", err)
 	}
 
-	// ファイルを消したパッケージを、後続の設定が消した後の状態でロードし直すようにする
+	// Make later configurations reload the package in its state after the file was removed.
 	cache.evict(model)
 
 	return nil
 }
 
-// isPackageClauseOnly は、filename が Go のファイルとして読めて、宣言を 1 つも持たないかを返す。
-// 存在しないファイルと読めないファイルは false を返す。
+// isPackageClauseOnly reports whether filename can be parsed as a Go file and has no declarations.
+// It returns false for files that do not exist or cannot be parsed.
 func isPackageClauseOnly(filename string) bool {
 	file, err := parser.ParseFile(token.NewFileSet(), filename, nil, parser.SkipObjectResolution)
 	if err != nil {

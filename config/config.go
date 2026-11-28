@@ -1,7 +1,7 @@
-// Package config は、設定ファイル (.gqlgenc.yml) を読み込む。
+// Package config loads the configuration file (.gqlgenc.yml).
 //
-// Config は設定の値だけを持つ。スキーマ・クエリ・Go の型の束縛など、設定から読み込んだ結果は
-// 持たず、読み込みは呼び出し側 (main) が順に行う。
+// Config holds only the configuration values. It does not hold what is loaded from the configuration, such as
+// the schema, the queries, or Go type bindings; the caller (main) loads those in order.
 package config
 
 import (
@@ -20,38 +20,38 @@ import (
 // endpoint is configured.
 var errNoSchemaSource = errors.New("neither 'schema' nor 'endpoint' specified. Use schema to load from a local file, use endpoint to load from a remote server (using introspection)")
 
-// Config は、設定ファイルから読み込んだ設定の値。LoadConfig が fileConfig から作る。
-// YAML の形 (fileConfig) とは対応せず、生成の各段階が使う形にしてある。
+// Config is the configuration loaded from the configuration file. LoadConfig builds it from fileConfig.
+// It does not mirror the YAML shape (fileConfig); it is shaped for use by each phase of generation.
 type Config struct {
-	// SchemaFiles は schema.files のグロブを展開した、スキーマのファイルの一覧 (名前順)。
-	// Endpoint とは、どちらか一方だけを持つ。
+	// SchemaFiles is the list of schema files (sorted by name) expanded from the globs in schema.files.
+	// Exactly one of SchemaFiles and Endpoint is set.
 	SchemaFiles []string
-	// Endpoint は schema.endpoint。スキーマを introspection で取得するサーバー。
+	// Endpoint is schema.endpoint: the server from which the schema is fetched via introspection.
 	Endpoint *EndPointConfig
-	// FederationVersion は schema.federation.version。0 なら Apollo Federation のディレクティブを
-	// スキーマへ足さない。
+	// FederationVersion is schema.federation.version. If 0, Apollo Federation directives are not added to
+	// the schema.
 	FederationVersion int
 
-	// Query は query.files。クエリのファイルのグロブ。
+	// Query is query.files: the globs of the query files.
 	Query []string
 
-	// TypeAutobind は bind.type.packages。スキーマの型を、同じ名前の Go 型へ束縛するパッケージ。
+	// TypeAutobind is bind.type.packages: the packages whose same-named Go types schema types are bound to.
 	TypeAutobind []string
-	// Models は bind.type.named。スキーマの型の名前ごとの、束縛先の Go 型 ("import/path.TypeName" の形)。
+	// Models is bind.type.named: the bound Go type ("import/path.TypeName") for each schema type name.
 	Models map[string]string
-	// FragmentAutobind は bind.fragment.packages。フラグメントを、同じ名前の Go 型へ束縛するパッケージ。
+	// FragmentAutobind is bind.fragment.packages: the packages whose same-named Go types fragments are bound to.
 	FragmentAutobind []string
 
-	// ModelGen は generate.model.file の出力先。省略できる (IsDefined が false)。
+	// ModelGen is the output location of generate.model.file. It is optional (IsDefined is false).
 	ModelGen PackageConfig
-	// ModelOnlyUsed は、クエリで使われている Input / Enum 型だけを生成するか (デフォルト true)。
-	// false のときはスキーマの全 Input / Enum 型を生成する。
+	// ModelOnlyUsed reports whether only the Input / Enum types used by the queries are generated (default true).
+	// When false, every Input / Enum type in the schema is generated.
 	ModelOnlyUsed bool
-	// QueryGen は generate.query.file の出力先。省略できる。
+	// QueryGen is the output location of generate.query.file. It is optional.
 	QueryGen PackageConfig
-	// GenerateGetters は generate.query.getters。レスポンスの型に getter を生成するか。
+	// GenerateGetters is generate.query.getters: whether getters are generated for response types.
 	GenerateGetters bool
-	// ClientGen は generate.client.file の出力先。省略できる。
+	// ClientGen is the output location of generate.client.file. It is optional.
 	ClientGen PackageConfig
 }
 
@@ -98,9 +98,9 @@ type typeBindConfig struct {
 	Named    map[string]namedTypeConfig `yaml:"named,omitempty"`
 }
 
-// namedTypeConfig は、bind.type.named の GraphQL の型 1 つの束縛先。
+// namedTypeConfig is the binding of one GraphQL type in bind.type.named.
 type namedTypeConfig struct {
-	// Model は、束縛先の Go 型 ("import/path.TypeName" の形)
+	// Model is the bound Go type (in the form "import/path.TypeName").
 	Model string `yaml:"model"`
 }
 
@@ -204,8 +204,8 @@ func LoadConfig(configFilename string) (*Config, error) {
 		ClientGen:         PackageConfig{},
 	}
 
-	// 出力先は、ファイル名を絶対パスにし、パッケージ名と import パスをディレクトリから決める。
-	// model はサーバー側 (gqlgen) で生成済みのモデルを autobind で使う場合に省略できる
+	// For each output location, make the file name absolute and derive the package name and import path from the
+	// directory. model can be omitted when the models already generated on the server side (gqlgen) are used via autobind.
 	outputs := []struct {
 		key      string
 		filename string
@@ -227,7 +227,7 @@ func LoadConfig(configFilename string) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		// グロブがどのファイルにも一致しなければ、スキーマを読み込む先が無い
+		// If the globs match no file, there is nothing to load the schema from.
 		if len(c.SchemaFiles) == 0 {
 			return nil, errNoSchemaSource
 		}
@@ -242,14 +242,14 @@ type EndPointConfig struct {
 	URL     string `yaml:"url"`
 }
 
-// Header は HTTP ヘッダーの YAML 表現。値には文字列と文字列リストの両方を指定できる。
+// Header is the YAML representation of HTTP headers. A value can be either a string or a list of strings.
 //
 //	headers:
 //	  Authorization: "Bearer token"
 //	  Accept: ["application/json", "text/plain"]
 type Header http.Header
 
-// UnmarshalYAML は文字列スカラーと文字列リストの両方をヘッダー値として受け付ける。
+// UnmarshalYAML accepts both string scalars and lists of strings as header values.
 func (h *Header) UnmarshalYAML(unmarshal func(any) error) error {
 	var raw map[string]any
 	if err := unmarshal(&raw); err != nil {

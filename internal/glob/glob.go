@@ -70,11 +70,11 @@ func expand(pattern string) ([]string, error) {
 		return matches, nil
 	}
 
-	// 最初の ** の前を walk の起点にし、起点からの相対パスを ** 以降のパターンとパスの要素ごとに
-	// 照合する。** の要素は 0 個以上のディレクトリに一致し、それ以外の要素は filepath.Match の
-	// 規則 (* は区切りを含まない 0 文字以上、? は 1 文字) で 1 つの要素に一致する。
-	// 正規表現へ置き換えると、+ ( ? などのファイル名の文字が正規表現の記号になり、* が要素の
-	// 先頭の部分 (superuser の super) にも一致する。
+	// Walk from the part before the first **, and match the path relative to that root against the pattern
+	// after ** segment by segment. A ** segment matches zero or more directories, and every other segment
+	// matches one path segment under filepath.Match rules (* is zero or more characters excluding the
+	// separator, ? is one character). Translating to a regular expression would turn file-name characters
+	// such as + ( ? into regex metacharacters and let * also match a prefix of a segment (super in superuser).
 	root := before
 	if root == "" {
 		root = "."
@@ -82,7 +82,7 @@ func expand(pattern string) ([]string, error) {
 
 	patternSegments := append([]string{"**"}, splitSegments(after)...)
 	for _, segment := range patternSegments {
-		// filepath.Match は、照合する名前によらず不正なパターンに ErrBadPattern を返す。
+		// filepath.Match returns ErrBadPattern for a malformed pattern regardless of the name being matched.
 		if _, err := filepath.Match(segment, ""); err != nil {
 			return nil, fmt.Errorf("glob %q: %w", pattern, err)
 		}
@@ -112,17 +112,19 @@ func expand(pattern string) ([]string, error) {
 	return matches, nil
 }
 
-// splitSegments はパスを要素に分ける。区切りは / と OS の区切り文字で、空の要素と "." は除く。
+// splitSegments splits a path into segments. The separators are / and the OS separator; empty segments and "."
+// are removed.
 func splitSegments(path string) []string {
 	segments := strings.FieldsFunc(filepath.ToSlash(path), func(r rune) bool { return r == '/' })
 
 	return slices.DeleteFunc(segments, func(segment string) bool { return segment == "." })
 }
 
-// matchSegments は、パスの要素 name がパターンの要素 pattern に一致するかを返す。pattern の "**" は
-// 0 個以上の要素に一致し、それ以外の要素は filepath.Match で name の 1 つの要素と照合する。
+// matchSegments reports whether the path segments name match the pattern segments pattern. A "**" in pattern
+// matches zero or more segments, and every other segment is matched against one segment of name with
+// filepath.Match.
 //
-// 事前条件: pattern の要素は filepath.Match の正しいパターンである。
+// Precondition: every segment of pattern is a valid filepath.Match pattern.
 func matchSegments(pattern, name []string) bool {
 	if len(pattern) == 0 {
 		return len(name) == 0

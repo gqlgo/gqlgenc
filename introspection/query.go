@@ -1,15 +1,15 @@
 package introspection
 
-// includeDeprecatedArgument は、deprecated なメンバーも返すようサーバーに求める引数。
+// includeDeprecatedArgument is the argument that asks the server to also return deprecated members.
 const includeDeprecatedArgument = "(" + includeDeprecatedArgumentName + ": true)"
 
-// NewQuery は、capabilities を持つサーバーへ送る introspection クエリを組み立てる。
-// オペレーション名は Query になる。
+// NewQuery builds the introspection query sent to a server with the given capabilities.
+// The operation name is Query.
 //
-// 事前条件: サーバーは、capabilities で true になっている部分のすべてに対応している。
-// 対応していない部分を使うと、サーバーはクエリを拒否する。
-// 事後条件: 任意のフィールドと引数は、対応する capability が true のときだけクエリに含まれる。
-// NewQuery(Capabilities{}) は Introspection と等しい。
+// Precondition: the server supports every part that is true in capabilities.
+// If an unsupported part is used, the server rejects the query.
+// Postcondition: each optional field and argument is included in the query only when the corresponding
+// capability is true. NewQuery(Capabilities{}) equals Introspection.
 func NewQuery(capabilities Capabilities) string {
 	return `query Query {
       __schema {
@@ -107,7 +107,7 @@ func NewQuery(capabilities Capabilities) string {
     }`
 }
 
-// optional は、サーバーがその部分に対応しているときだけ text を返す。対応していなければ "" を返す。
+// optional returns text only when the server supports that part. Otherwise it returns "".
 func optional(supported bool, text string) string {
 	if supported {
 		return text

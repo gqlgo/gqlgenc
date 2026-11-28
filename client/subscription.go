@@ -106,8 +106,8 @@ func (c *SubscriptionClient) Subscribe[Vars, Res any](ctx context.Context, op Op
 				if ctx.Err() != nil {
 					return
 				}
-				// サーバーが complete を送らずに WebSocket を正常クローズした場合は、
-				// エラーではなく完了として扱う。
+				// If the server closes the WebSocket normally without sending complete, treat it as
+				// completion rather than an error.
 				if status := websocket.CloseStatus(err); status == websocket.StatusNormalClosure || status == websocket.StatusGoingAway {
 					return
 				}
@@ -153,8 +153,8 @@ func (c *SubscriptionClient) handshake(ctx context.Context, conn *websocket.Conn
 		return fmt.Errorf("failed to send connection_init: %w", err)
 	}
 
-	// connection_ack を待つ。graphql-transport-ws では ping はいつでも送られうるため、
-	// ack より前に来た場合は pong で応答して待ち続ける。
+	// Wait for connection_ack. In graphql-transport-ws a ping can be sent at any time, so if one arrives
+	// before the ack, reply with pong and keep waiting.
 	for {
 		msg, err := readWSMessage(ctx, conn)
 		if err != nil {

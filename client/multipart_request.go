@@ -18,26 +18,26 @@ import (
 )
 
 var (
-	// errUploadWithoutFile は、File が nil の graphql.Upload を送ろうとしたことを表す。
-	// 必須の Upload! 変数は値型で生成されるため、設定し忘れたゼロ値で起こり得る。
+	// errUploadWithoutFile means an attempt to send a graphql.Upload whose File is nil.
+	// Required Upload! variables are generated as value types, so this can happen with a zero value left unset.
 	errUploadWithoutFile = errors.New("graphql.Upload has a nil File")
-	// errUploadContentTypeLineBreak は、graphql.Upload の ContentType が改行を含むことを表す。
-	// そのままパートのヘッダーに書くと、ヘッダーと本文の区切りが壊れる。
+	// errUploadContentTypeLineBreak means the ContentType of a graphql.Upload contains a line break.
+	// Writing it into the part header as is would break the boundary between the header and the body.
 	errUploadContentTypeLineBreak = errors.New("graphql.Upload ContentType contains a line break")
 )
 
-// uploadCollector は variables のエンコード中に現れた graphql.Upload を収集する。
-// 値の位置には JSON null を書き込み、ファイル本体とその JSON パスを
-// multipart リクエストの構築のために記録する。
+// uploadCollector collects the graphql.Upload values encountered while encoding variables.
+// It writes JSON null at each value's position and records the file and its JSON path for building the
+// multipart request.
 type uploadCollector struct {
 	files []graphql.Upload
 	paths []string
 }
 
-// marshalers は graphql.Upload と *graphql.Upload を捕捉する json/v2 のマーシャラを返す。
-// ネストした input オブジェクトやリスト内の Upload も、エンコード中に現れた位置
-// (jsontext.Encoder の StackPointer) ごと収集される。nullable な変数・input フィールドに
-// 生成される graphql.Omittable[T] の中の Upload も収集する。
+// marshalers returns the json/v2 marshalers that capture graphql.Upload and *graphql.Upload.
+// Uploads inside nested input objects and lists are also collected together with the position where they
+// appear during encoding (the StackPointer of jsontext.Encoder). Uploads inside the graphql.Omittable[T]
+// generated for nullable variables and input fields are collected too.
 func (c *uploadCollector) marshalers() *json.Marshalers {
 	return json.JoinMarshalers(
 		json.MarshalToFunc(func(enc *jsontext.Encoder, upload graphql.Upload) error {
@@ -56,9 +56,10 @@ func (c *uploadCollector) marshalers() *json.Marshalers {
 	)
 }
 
-// collect は Upload の位置に JSON null を書き、ファイルとその位置を記録する。位置は JSON Pointer
-// (例: /variables/input/file) を graphql-multipart-request-spec のパス表記 (例: variables.input.file)
-// に変換したもの。File が nil の Upload と、ContentType が改行を含む Upload はエラーにする。
+// collect writes JSON null at the Upload's position and records the file and its position. The position is
+// the JSON Pointer (e.g. /variables/input/file) converted to the path notation of
+// graphql-multipart-request-spec (e.g. variables.input.file). An Upload whose File is nil or whose ContentType
+// contains a line break is an error.
 func (c *uploadCollector) collect(enc *jsontext.Encoder, upload graphql.Upload) error {
 	if upload.File == nil {
 		return errUploadWithoutFile
@@ -77,26 +78,26 @@ func (c *uploadCollector) collect(enc *jsontext.Encoder, upload graphql.Upload) 
 	return nil
 }
 
-// omittable は graphql.Omittable[T] を T によらず捕捉するためのインターフェース。
-// 型パラメータを含まないメソッドだけを並べ、Omittable かどうかは marshalOmittable が型で確かめる。
+// omittable is an interface for capturing graphql.Omittable[T] regardless of T.
+// It lists only methods without type parameters; marshalOmittable checks by type whether a value is an Omittable.
 type omittable interface {
 	IsSet() bool
 }
 
-// omittablePkgPath と omittableTypePrefix は graphql.Omittable[T] の型を見分けるための
-// パッケージのパスと型の名前の接頭辞。
+// omittablePkgPath and omittableTypePrefix are the package path and the type name prefix used to recognize
+// graphql.Omittable[T] types.
 const (
 	omittablePkgPath    = "github.com/99designs/gqlgen/graphql"
 	omittableTypePrefix = "Omittable["
 )
 
-// marshalOmittable は graphql.Omittable[T] の中の値を、呼び出し元と同じオプション (Upload の
-// マーシャラを含む) でエンコードする。Omittable は encoding/json (v1) の MarshalJSON しか持たず、
-// そのまま任せると中の Upload に json/v2 のマーシャラが届かず、ファイルのパートにならない。
-// 値の設定されていない Omittable は、Omittable.MarshalJSON と同じく null にする。
-// graphql.Omittable[T] でない型は errors.ErrUnsupported を返し、通常のエンコードに任せる。
+// marshalOmittable encodes the value inside a graphql.Omittable[T] with the same options as the caller
+// (including the Upload marshalers). Omittable has only the encoding/json (v1) MarshalJSON, so leaving it to that
+// would keep the json/v2 marshalers from reaching an Upload inside, and it would not become a file part.
+// An Omittable with no value set is encoded as null, the same as Omittable.MarshalJSON.
+// For types other than graphql.Omittable[T], it returns errors.ErrUnsupported and leaves them to normal encoding.
 func marshalOmittable(enc *jsontext.Encoder, o omittable) error {
-	// インターフェースの型のマーシャラには、json/v2 が常に値へのポインタを渡す。
+	// For marshalers of interface types, json/v2 always passes a pointer to the value.
 	value := reflect.Indirect(reflect.ValueOf(o))
 	if value.Type().PkgPath() != omittablePkgPath || !strings.HasPrefix(value.Type().Name(), omittableTypePrefix) {
 		return errors.ErrUnsupported
@@ -117,10 +118,9 @@ func marshalOmittable(enc *jsontext.Encoder, o omittable) error {
 	return nil
 }
 
-// newMultipartRequest は graphql-multipart-request-spec に従った
-// multipart/form-data リクエストを構築する。ボディは io.Pipe 経由でストリーミングし、
-// ファイル本体をメモリに溜め込まずに送信する。書き込み中のエラーは io.Pipe を通じて
-// 送信側に伝播し、リクエストはそのエラーで失敗する。
+// newMultipartRequest builds a multipart/form-data request following graphql-multipart-request-spec.
+// The body is streamed through io.Pipe, so file contents are sent without buffering them in memory. An error
+// while writing propagates to the sender through io.Pipe, and the request fails with that error.
 // https://github.com/jaydenseric/graphql-multipart-request-spec
 // https://gqlgen.com/reference/file-upload/
 func newMultipartRequest(ctx context.Context, endpoint string, operations []byte, uploads *uploadCollector) (*http.Request, error) {
@@ -153,7 +153,7 @@ func newMultipartRequest(ctx context.Context, endpoint string, operations []byte
 	return req, nil
 }
 
-// writeMultipartBody は operations / map / 各ファイルパートを multipart writer に書き込む。
+// writeMultipartBody writes the operations, map, and file parts to the multipart writer.
 func writeMultipartBody(writer *multipart.Writer, operations []byte, uploads *uploadCollector) error {
 	operationsWriter, err := writer.CreateFormField("operations")
 	if err != nil {
@@ -189,10 +189,9 @@ func writeMultipartBody(writer *multipart.Writer, operations []byte, uploads *up
 	return nil
 }
 
-// filePartHeader はファイルパートの MIME ヘッダーを組み立てる。Upload.ContentType が
-// 指定されていればそれを使い、無ければ application/octet-stream にフォールバックする。
-// Content-Disposition は mime/multipart の CreateFormFile と同じく、" と \ を \ でエスケープし、
-// CR と LF を %0D・%0A にする (ファイル名の改行でヘッダーを足されないようにする)。
+// filePartHeader builds the MIME header of a file part. It uses Upload.ContentType if set and falls back to
+// application/octet-stream otherwise. As with mime/multipart's CreateFormFile, Content-Disposition escapes " and \
+// with \ and turns CR and LF into %0D and %0A (so a line break in the file name cannot inject headers).
 func filePartHeader(fieldName string, upload graphql.Upload) textproto.MIMEHeader {
 	contentType := upload.ContentType
 	if contentType == "" {

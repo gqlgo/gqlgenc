@@ -15,19 +15,19 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-// PackageConfig は、生成する Go のファイル 1 つの出力先を表す。
+// PackageConfig represents the output location of one generated Go file.
 type PackageConfig struct {
-	// Filename は、出力するファイルの絶対パス (区切りは /)。空なら、この出力は生成しない。
+	// Filename is the absolute path of the output file (with / separators). If empty, this output is not generated.
 	Filename string
-	// Package は、出力するファイルのパッケージ名。出力先のディレクトリにある Go のファイルの
-	// パッケージ名か、ファイルが無ければディレクトリ名。
+	// Package is the package name of the output file: the package name of the Go files in the output directory,
+	// or the directory name if there are none.
 	Package string
-	// ImportPath は、出力先のディレクトリの import パス。go.mod も GOPATH も見つからなければ空。
+	// ImportPath is the import path of the output directory. It is empty if neither go.mod nor GOPATH is found.
 	ImportPath string
 }
 
-// newPackageConfig は、設定に書いたファイル名 filename の出力先を作る。filename が空なら、
-// 生成しない出力 (ゼロ値) を返す。
+// newPackageConfig creates the output location for the file name filename written in the configuration. If
+// filename is empty, it returns an output that is not generated (the zero value).
 func newPackageConfig(filename string) (PackageConfig, error) {
 	if filename == "" {
 		return PackageConfig{}, nil
@@ -49,12 +49,12 @@ func newPackageConfig(filename string) (PackageConfig, error) {
 	}, nil
 }
 
-// IsDefined は、この出力を生成するかを返す。
+// IsDefined reports whether this output is generated.
 func (c PackageConfig) IsDefined() bool {
 	return c.Filename != ""
 }
 
-// Dir は、出力先のディレクトリを返す。生成しない出力では空文字を返す。
+// Dir returns the output directory. It returns an empty string for an output that is not generated.
 func (c PackageConfig) Dir() string {
 	if !c.IsDefined() {
 		return ""
@@ -63,7 +63,7 @@ func (c PackageConfig) Dir() string {
 	return filepath.Dir(c.Filename)
 }
 
-// Pkg は、出力先のパッケージを表す types.Package を返す。生成しない出力では nil を返す。
+// Pkg returns the types.Package representing the output package. It returns nil for an output that is not generated.
 func (c PackageConfig) Pkg() *types.Package {
 	if !c.IsDefined() {
 		return nil
@@ -72,14 +72,14 @@ func (c PackageConfig) Pkg() *types.Package {
 	return types.NewPackage(c.ImportPath, c.Package)
 }
 
-// invalidPackageNameChar は、パッケージ名に使えない文字に一致する。
+// invalidPackageNameChar matches characters that cannot be used in a package name.
 var invalidPackageNameChar = regexp.MustCompile(`\W`)
 
-// packageNameForDir は、ディレクトリ dir のパッケージ名を返す。dir にある Go のファイルのうち、名前の順で
-// 最初に package 句を読めたファイルのパッケージ名を使う。読めるファイルが無ければ、ディレクトリ名の
-// 使えない文字を _ に置き換えた名前を返す。
+// packageNameForDir returns the package name of directory dir. It uses the package name of the first Go file in
+// dir, in name order, whose package clause can be parsed. If no file can be parsed, it returns the directory name
+// with invalid characters replaced by _.
 //
-// model は gqlgen の modelgen が生成するため、決め方は gqlgen (internal/code.NameForDir) に合わせる。
+// gqlgen's modelgen generates the models, so this follows gqlgen's rule (internal/code.NameForDir).
 func packageNameForDir(dir string) string {
 	if entries, err := os.ReadDir(dir); err == nil {
 		fset := token.NewFileSet()
@@ -96,11 +96,11 @@ func packageNameForDir(dir string) string {
 	return invalidPackageNameChar.ReplaceAllLiteralString(filepath.Base(dir), "_")
 }
 
-// importPathForDir は、絶対パスのディレクトリ dir の import パスを返す。dir から親へたどって最初に
-// 見つけた go.mod の module パスに、go.mod のディレクトリからの相対パスを足す。go.mod が無ければ、
-// GOPATH の src からの相対パスを返す。どちらでもなければ空文字を返す。
+// importPathForDir returns the import path of the absolute directory dir. It walks up from dir to the first
+// go.mod found and appends the path relative to the go.mod directory to its module path. Without a go.mod, it
+// returns the path relative to GOPATH's src. If neither applies, it returns an empty string.
 //
-// model は gqlgen の modelgen が生成するため、決め方は gqlgen (internal/code.ImportPathForDir) に合わせる。
+// gqlgen's modelgen generates the models, so this follows gqlgen's rule (internal/code.ImportPathForDir).
 func importPathForDir(dir string) string {
 	for modDir := dir; ; modDir = filepath.Dir(modDir) {
 		if goMod, err := os.ReadFile(filepath.Join(modDir, "go.mod")); err == nil {
@@ -117,7 +117,7 @@ func importPathForDir(dir string) string {
 			return modulePath + "/" + filepath.ToSlash(rel)
 		}
 
-		// ルートまでたどった
+		// Reached the root.
 		if filepath.Dir(modDir) == modDir {
 			break
 		}

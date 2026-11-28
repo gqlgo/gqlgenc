@@ -13,7 +13,7 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 )
 
-// 計測のためのフラグ。go test の同じ名前のフラグと同じ意味で、生成の結果は変えない。
+// Flags for measurement. They mean the same as the go test flags of the same names and do not change the generated output.
 var (
 	timingOption     = flag.Bool("timing", false, "段階ごとの所要時間を標準エラーへ書く")
 	cpuProfileOption = flag.String("cpuprofile", "", "CPU プロファイルを `file` へ書く (go tool pprof で読む)")
@@ -21,8 +21,8 @@ var (
 	traceOption      = flag.String("trace", "", "実行トレースを `file` へ書く (go tool trace で読む。段階は User-defined regions に出る)")
 )
 
-// profiling は、フラグで指定した計測を始め、終えるときに呼ぶ関数を返す。終える関数は、計測の結果を
-// フラグで指定したファイルと stderr へ書く。
+// profiling starts the measurements requested by the flags and returns a function to call when finishing.
+// The returned function writes the measurement results to the files given by the flags and to stderr.
 func profiling(stderr io.Writer) (func() error, error) {
 	var stops []func() error
 	stopAll := func() error {
@@ -79,7 +79,7 @@ func profiling(stderr io.Writer) (func() error, error) {
 			if err != nil {
 				return fmt.Errorf("create memory profile: %w", err)
 			}
-			// 生きているオブジェクトを確定させてからヒープを書く
+			// Settle the live objects before writing the heap.
 			runtime.GC()
 			if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
 				return errors.Join(fmt.Errorf("write memory profile: %w", err), f.Close())

@@ -12,14 +12,14 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// Generate は、Input 型と Enum 型の model のファイルを生成し、生成した型を gqlgenCfg.Models へ
-// 束縛する。onlyUsed と operationQueryDocuments の意味は New と同じ。
+// Generate generates the model file of Input and Enum types and binds the generated types into gqlgenCfg.Models.
+// onlyUsed and operationQueryDocuments mean the same as in New.
 //
-// gqlgen の modelgen は、スキーマのすべてのオブジェクト型・interface・union についても model を
-// 組み立て、MutateHook で捨てる前に束縛の表へ足す。組み立てはオブジェクト型ごとに束縛先の
-// パッケージの定義の索引を作り直すため、大きなスキーマでは modelgen の時間の大半を占める。gqlgenc が
-// 生成するのは Input 型と Enum 型だけなので、modelgen には Input 型・Enum 型・scalar だけを持つ
-// スキーマを渡す (Input 型のフィールドが参照できるのは、この 3 つだけである)。
+// gqlgen's modelgen also builds models for every object type, interface, and union in the schema, and adds them to
+// the binding table before MutateHook discards them. Building rebuilds the definition index of the bound packages
+// for each object type, which takes most of modelgen's time on large schemas. gqlgenc generates only Input and Enum
+// types, so modelgen is given a schema with only Input types, Enum types, and scalars (the only kinds an Input
+// type's fields can refer to).
 func Generate(gqlgenCfg *gqlgenconfig.Config, onlyUsed bool, operationQueryDocuments []*ast.QueryDocument) error {
 	schema := gqlgenCfg.Schema
 	plugin := New(schema, onlyUsed, operationQueryDocuments)
@@ -36,7 +36,7 @@ func Generate(gqlgenCfg *gqlgenconfig.Config, onlyUsed bool, operationQueryDocum
 	return nil
 }
 
-// schemaForModels は、schema の型を Input 型・Enum 型・scalar に絞った写しを返す。schema は変えない。
+// schemaForModels returns a copy of schema with its types narrowed to Input types, Enum types, and scalars. It does not modify schema.
 func schemaForModels(schema *ast.Schema) *ast.Schema {
 	filtered := *schema
 	filtered.Types = maps.Collect(func(yield func(string, *ast.Definition) bool) {
@@ -54,11 +54,11 @@ func schemaForModels(schema *ast.Schema) *ast.Schema {
 	return &filtered
 }
 
-// New は、Input 型と Enum 型だけを生成する gqlgen の modelgen を返す。onlyUsed が true なら、
-// operationQueryDocuments のクエリが使っている型に絞る。
+// New returns a gqlgen modelgen that generates only Input and Enum types. If onlyUsed is true, it narrows them to
+// the types used by the queries in operationQueryDocuments.
 func New(schema *ast.Schema, onlyUsed bool, operationQueryDocuments []*ast.QueryDocument) *modelgen.Plugin {
-	// generate.model.onlyUsed: false のときは使用フィルタを無効化し、スキーマの
-	// 全 Input / Enum 型を生成する (usedTypes が nil = フィルタなし)。
+	// With generate.model.onlyUsed: false, disable the usage filter and generate every Input / Enum type in the
+	// schema (usedTypes is nil = no filter).
 	var usedTypes map[string]bool
 	if onlyUsed {
 		usedTypes = queryparser.TypesFromQueryDocuments(schema, operationQueryDocuments)
@@ -70,10 +70,10 @@ func New(schema *ast.Schema, onlyUsed bool, operationQueryDocuments []*ast.Query
 	}
 }
 
-// mutateHook は、Input 型と Enum 型だけを生成するよう ModelBuild をフィルタする。
-// usedTypes が非 nil の場合はクエリで使われている型にさらに絞る。
-// レスポンスの形は querygen の専用型が表現するため、スキーマの Object / Interface / Union の
-// モデルはクライアントから参照されない。クライアントが参照するスキーマ由来の型は Input と Enum だけ。
+// mutateHook filters ModelBuild so that only Input and Enum types are generated.
+// If usedTypes is non-nil, it further narrows them to the types used by the queries.
+// The shape of responses is expressed by querygen's dedicated types, so the client never refers to models of the
+// schema's Object / Interface / Union types. The only schema-derived types the client refers to are Input and Enum.
 func mutateHook(schema *ast.Schema, usedTypes map[string]bool) func(b *modelgen.ModelBuild) *modelgen.ModelBuild {
 	used := func(name string) bool {
 		return usedTypes == nil || usedTypes[name]
@@ -100,8 +100,8 @@ func mutateHook(schema *ast.Schema, usedTypes map[string]bool) func(b *modelgen.
 		build.Enums = enums
 
 		// Interface / Union
-		// Interface と Union のモデルは build.Models ではなく build.Interfaces に入るため、
-		// ここで nil にして生成対象から外す。
+		// Interface and Union models go into build.Interfaces rather than build.Models, so set it to nil here
+		// to exclude them from generation.
 		build.Interfaces = nil
 
 		return build

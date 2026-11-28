@@ -8,35 +8,35 @@ import (
 	"strings"
 )
 
-// Imports は、生成する Go のファイル 1 つが import するパッケージを集める。
+// Imports collects the packages imported by one generated Go file.
 type Imports struct {
-	// destPkgPath は、生成するファイルのパッケージの import パス。このパッケージは import しない
+	// destPkgPath is the import path of the generated file's package. This package is not imported.
 	destPkgPath string
-	// specs は、加えた順の import
+	// specs are the imports in the order they were added.
 	specs []*importSpec
 }
 
-// importSpec は、import 1 つ。
+// importSpec is one import.
 type importSpec struct {
-	// path は import パス
+	// path is the import path.
 	path string
-	// name はパッケージ名
+	// name is the package name.
 	name string
-	// alias は、生成するファイルの中でこのパッケージを指す名前。ふつうは name と同じで、
-	// 他の import と重なるときは name に番号を付けた名前になる
+	// alias is the name that refers to this package inside the generated file. It is usually the same as name,
+	// and becomes name with a number appended when it collides with another import.
 	alias string
 }
 
-// NewImports は、import パス destPkgPath のパッケージに生成するファイルの Imports を作る。
+// NewImports creates the Imports of a file generated into the package with import path destPkgPath.
 func NewImports(destPkgPath string) *Imports {
 	return &Imports{destPkgPath: destPkgPath, specs: nil}
 }
 
-// Reserve は、パッケージ path を、パッケージ名 name で参照する import として加える。生成するコードに
-// パッケージ名を直接書いて参照するパッケージに使い、Qualifier より先に呼ぶ。
+// Reserve adds the package path as an import referred to by the package name name. Use it for packages whose
+// name the generated code writes directly, and call it before Qualifier.
 //
-// 生成するファイルと同じパッケージは加えない。同じパッケージが別の名前で、または別のパッケージが
-// 同じ名前で既にあるときは、エラーを返す。
+// The package of the generated file itself is not added. It returns an error when the same package already exists
+// under a different name, or a different package already exists under the same name.
 func (s *Imports) Reserve(path, name string) error {
 	if path == s.destPkgPath {
 		return nil
@@ -58,9 +58,10 @@ func (s *Imports) Reserve(path, name string) error {
 	return nil
 }
 
-// Qualifier は、パッケージ pkg の名前を参照するときに前へ付ける名前を返す。まだ import していなければ
-// 加える。パッケージ名が他の import と重なるときは、番号を付けた別名 (domain1 など) にする。
-// 生成するファイルと同じパッケージには、空文字を返す。types.TypeString の修飾に使える。
+// Qualifier returns the name to prefix when referring to names in package pkg, adding the import if it is not
+// imported yet. When the package name collides with another import, it uses a numbered alias (such as domain1).
+// It returns an empty string for the package of the generated file itself. It can be used as the qualifier of
+// types.TypeString.
 func (s *Imports) Qualifier(pkg *types.Package) string {
 	path := trimVendor(pkg.Path())
 	if path == "" || path == s.destPkgPath {
@@ -80,18 +81,18 @@ func (s *Imports) Qualifier(pkg *types.Package) string {
 	return alias
 }
 
-// TypeString は、型 t を生成するファイルに書くときの表記を返す。型のパッケージを import に加え、
-// その import の名前で修飾する。go/types は空の interface を interface{} と書くため、any に揃える
-// (空でない interface は interface{M()} の形になるので、置換の対象にならない)。
+// TypeString returns how type t is written in the generated file. It adds the type's package to the imports and
+// qualifies it with that import's name. go/types writes the empty interface as interface{}, so it is normalized to
+// any (non-empty interfaces take the form interface{M()} and are not affected by the replacement).
 func (s *Imports) TypeString(t types.Type) string {
 	return strings.ReplaceAll(types.TypeString(t, s.Qualifier), "interface{}", "any")
 }
 
-// lines は、import 宣言の中に書く行を返す。名前が used に無い import は書かない。used が nil なら、
-// すべての import を書く。
+// lines returns the lines written inside the import declaration. Imports whose names are not in used are not
+// written. If used is nil, all imports are written.
 //
-// goimports と同じく、標準パッケージ (import パスの最初の要素にドットが無いもの) とそれ以外を空行で
-// 分け、それぞれを import パスの順に並べる。
+// Like goimports, it separates standard packages (whose first import path element has no dot) from the others with
+// a blank line, and sorts each group by import path.
 func (s *Imports) lines(used map[string]bool) string {
 	var std, others []*importSpec
 	for _, spec := range s.specs {
@@ -119,7 +120,7 @@ func (s *Imports) lines(used map[string]bool) string {
 			return strings.Compare(a.path, b.path)
 		})
 		for _, spec := range group {
-			// パッケージ名のまま参照し、import パスの末尾がパッケージ名のときは、名前を書かない
+			// Omit the name when the package is referred to by its package name and the import path ends with it.
 			if spec.alias != spec.name || !strings.HasSuffix(spec.path, spec.alias) {
 				lines.WriteString(spec.alias + " ")
 			}
@@ -150,7 +151,7 @@ func (s *Imports) findByAlias(alias string) *importSpec {
 	return nil
 }
 
-// trimVendor は、vendor ディレクトリの下のパッケージのパスから、/vendor/ までを除く。
+// trimVendor removes everything up to /vendor/ from the path of a package under a vendor directory.
 func trimVendor(path string) string {
 	if _, after, found := strings.CutLast(path, "/vendor/"); found {
 		return after

@@ -8,16 +8,16 @@ import (
 	"runtime/debug"
 )
 
-// version はビルド時に -ldflags "-X main.version=v3.0.0" で設定できる。空のときは、ビルド情報に
-// 記録されたモジュールのバージョン (go install や go tool で入れたときに要求されたバージョン) を使う。
-// 定数で持つと、リリースのたびに書き換えを忘れて実際のバージョンと食い違う。
+// version can be set at build time with -ldflags "-X main.version=v3.0.0". When empty, the module
+// version recorded in the build info (the version requested by go install or go tool) is used.
+// Holding it as a constant would let it drift from the actual version whenever a release forgets to update it.
 var version = ""
 
 var versionOption = flag.Bool("version", false, "gqlgenc version")
 
-// resolveVersion は -version で表示するバージョンを返す。override が空でなければそれを、
-// 空ならビルド情報の main モジュールのバージョンを返す。ビルド情報が無いか、バージョンが
-// 記録されていなければ "(devel)" を返す。空文字は返さない。
+// resolveVersion returns the version printed by -version. It returns override if it is not empty;
+// otherwise it returns the version of the main module from the build info. If there is no build info or
+// no version is recorded, it returns "(devel)". It never returns an empty string.
 func resolveVersion(override string) string {
 	if override != "" {
 		return override
@@ -61,7 +61,7 @@ func main() {
 
 	ctx := context.Background()
 	runErr := run(ctx, flag.Args()...)
-	// 失敗した実行でも、そこまでの計測の結果を書く
+	// Write the measurements collected so far, even when the run failed.
 	if err := stopProfiling(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}

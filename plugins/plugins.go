@@ -1,4 +1,4 @@
-// Package plugins は、読み込んだスキーマとクエリからコードを生成する。
+// Package plugins generates code from the loaded schema and queries.
 package plugins
 
 import (
@@ -19,13 +19,13 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// GenerateCode は、設定された出力 (model・query・client) を生成する。
+// GenerateCode generates the configured outputs (model, query, client).
 //
-// gqlgenCfg は型を束縛した後の gqlgen の設定 (スキーマ・束縛・パッケージキャッシュを持つ)、
-// binder は束縛先の Go 型を解決する binder、queryDocument はすべてのオペレーションとフラグメントを
-// 持つドキュメント、operationQueryDocuments はオペレーションごとのドキュメント。
+// gqlgenCfg is the gqlgen configuration after type binding (holding the schema, the bindings, and the package
+// cache), binder is the binder that resolves bound Go types, queryDocument is the document holding every operation
+// and fragment, and operationQueryDocuments are the per-operation documents.
 //
-// queryDocument からは @goFragment を取り除く (サーバーへ送る Document に残さないため)。
+// @goFragment is removed from queryDocument (so it does not remain in the Document sent to the server).
 func GenerateCode(
 	ctx context.Context,
 	cfg *config.Config,
@@ -34,7 +34,7 @@ func GenerateCode(
 	queryDocument *ast.QueryDocument,
 	operationQueryDocuments []*ast.QueryDocument,
 ) error {
-	// modelgen (gqlgen のプラグイン)
+	// modelgen (a gqlgen plugin)
 	if cfg.ModelGen.IsDefined() {
 		endWarm := perf.Region(ctx, "GenerateCode/warmPackageNames")
 		warmPackageNames(cfg, gqlgenCfg)
@@ -44,22 +44,22 @@ func GenerateCode(
 		err := modelgen.Generate(gqlgenCfg, cfg.ModelOnlyUsed, operationQueryDocuments)
 		endModelgen()
 		if err != nil {
-			return err //nolint:wrapcheck // modelgen.Generate がプラグインの名前を付けて返す
+			return err //nolint:wrapcheck // modelgen.Generate returns the error prefixed with the plugin name
 		}
-		// model_gen.go の書き込みで model パッケージの内容が変わるため、binder の
-		// キャッシュから外す。model 出力先を bind.type.packages にも指定する構成
-		// (生成型を同パッケージの手書きコードが参照する等) では、autobind 時にロードした
-		// model 生成前の壊れた状態のキャッシュを codegen の型解決が見てしまう。
-		// gqlgen 側の Packages キャッシュは modelgen 内部の ReloadAllPackages() で
-		// 再ロード済みのため、次のロードは fallback 経由で生成後の状態を取得する。
+		// Writing model_gen.go changes the contents of the model package, so evict it from the binder's cache.
+		// In configurations that also list the model output location in bind.type.packages (e.g. hand-written code
+		// in the same package refers to generated types), codegen's type resolution would otherwise see the cache
+		// loaded during autobind, in its broken state before the models were generated.
+		// gqlgen's Packages cache has already been reloaded by ReloadAllPackages() inside modelgen, so the next
+		// load gets the post-generation state through the fallback.
 		binder.Evict(cfg.ModelGen.ImportPath)
 	}
 
-	// modelgen が生成した model の束縛も含めるため、束縛の表は modelgen の後に取り出す
+	// Take the binding table after modelgen so it includes the bindings of the models modelgen generated.
 	models := boundGoTypes(gqlgenCfg.Models)
 
-	// 型生成で @goFragment(type:) を読み取った後、サーバーへ送る Document に残さないよう
-	// AST から @goFragment を除去してから Document を生成する。
+	// After type generation reads @goFragment(type:), remove @goFragment from the AST before generating the
+	// Document, so it does not remain in the Document sent to the server.
 	endResponseTypes := perf.Region(ctx, "GenerateCode/responseTypes")
 	responseTypes, err := codegen.NewGoTypeGenerator(cfg, gqlgenCfg.Schema, models, binder).CreateResponseTypes(queryDocument.Operations)
 	endResponseTypes()
@@ -99,9 +99,9 @@ func GenerateCode(
 	return nil
 }
 
-// boundGoTypes は、gqlgen の束縛の表から、スキーマの型の名前ごとの束縛先の Go 型
-// ("import/path.TypeName" の形) を取り出す。束縛先を複数持つ型 (built-in の Int は int・int64・int32) は、
-// 最初の束縛先を使う。束縛先の無い型は含めない。
+// boundGoTypes extracts from gqlgen's binding table the bound Go type ("import/path.TypeName") for each schema type
+// name. For types with multiple bound types (the built-in Int binds to int, int64, and int32), the first one is
+// used. Types without a bound type are excluded.
 func boundGoTypes(models gqlgenconfig.TypeMap) map[string]string {
 	goTypes := make(map[string]string, len(models))
 	for typeName, entry := range models {
@@ -113,13 +113,13 @@ func boundGoTypes(models gqlgenconfig.TypeMap) map[string]string {
 	return goTypes
 }
 
-// warmPackageNames は、model のファイルが import するパッケージ (束縛先のパッケージ) の名前解決を、
-// 1 回の go list にまとめて先読みする。gqlgen の modelgen がテンプレートの描画中に個別に解決すると、
-// 参照するパッケージごとに go list サブプロセスが起動する。autobind などで読み込み済みのパッケージは
-// キャッシュから名前を写すだけでサブプロセスを起動しないため、生成の書き込みで Evict される前の
-// この時点で行う。
+// warmPackageNames prefetches, in a single go list, the name resolution of the packages the model file imports
+// (the packages of bound types). If gqlgen's modelgen resolved them one by one while rendering the template, it
+// would start a go list subprocess for each referenced package. Packages already loaded by autobind and others only
+// have their names copied from the cache without starting a subprocess, so this runs at this point, before
+// generation's writes evict them.
 //
-// querygen と clientgen は、パッケージ名を型の情報から取るため、先読みは要らない。
+// querygen and clientgen take package names from type information, so they need no prefetching.
 func warmPackageNames(cfg *config.Config, gqlgenCfg *gqlgenconfig.Config) {
 	gqlgenCfg.Packages.LoadAllNames(slices.Concat(cfg.TypeAutobind, gqlgenCfg.Models.ReferencedPackages())...)
 }
