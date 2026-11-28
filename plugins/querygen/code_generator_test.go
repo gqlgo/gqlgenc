@@ -350,6 +350,23 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
+			// Lean の case_fragments_eq の「先頭でない既存の case に入る」場合。Item は Document の case を
+			// 読み飛ばし、同じ組み合わせ (Node だけ) をデコードする Image の case へまとまる
+			name: "同じ組み合わせの具体型は、先頭でないcaseにもまとめる",
+			args: args{
+				inlineFragments: []*codegen.Field{
+					inlineFragment("Document", "Document"),
+					inlineFragment("Node", "Image", "Item"),
+				},
+			},
+			want: want{
+				cases: []typenameCase{
+					{Typenames: []string{"Document"}, Fragments: []*codegen.Field{inlineFragment("Document", "Document")}},
+					{Typenames: []string{"Image", "Item"}, Fragments: []*codegen.Field{inlineFragment("Node", "Image", "Item")}},
+				},
+			},
+		},
+		{
 			// Document は Document・File・Node の 3 つの型条件を満たし、Image は File と Node だけを、
 			// Item は Node だけを満たす
 			name: "1つの具体型が複数の型条件を満たすときは、そのcaseに該当する枝をすべて入れる",
