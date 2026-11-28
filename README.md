@@ -363,6 +363,8 @@ Name: graphql.OmittableOf(&name),
 - `(*Client).Get[Vars, Res](ctx, op, vars, options...)` — query オペレーションを HTTP GET で実行する。variables は URL に JSON エンコードされる。GraphQL 仕様により GET は mutation に使えず、`Kind` の型制約でコンパイル時に防がれる
 - `(*SubscriptionClient).Subscribe[Vars, Res](ctx, op, vars, options...) iter.Seq2[*Res, error]` — subscription オペレーションを WebSocket で実行し、結果を逐次返すイテレータを返す
 
+それぞれの動くコード例は、`client` パッケージの Example テスト（`client/example_test.go`・`client/example_option_test.go`）にあります。`Post`・ファイルアップロード・`Get`・GraphQL エラーと HTTP エラーの取り出し・`Subscribe`・`Option` の書き方を扱い、`go test` が出力を確かめます。
+
 ### HTTP のカスタマイズ（ヘッダー・認証）
 
 **設計方針**: gqlgenc は `http.Client` の設定責務を持たず、ユーザに全権を渡します。ヘッダー付与・認証・タイムアウト・ロギング・リトライ・テスト用 transport などは、すべて標準の `net/http`（`http.RoundTripper`）と自前の `Option` で行います。GraphQL クライアント自身は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などの**オプションヘルパーを一切提供しません**（v0 の Interceptor も廃止）。`Option` は `func(*http.Client) *http.Client` なので、使用する `http.Client` を自由に組み立てて返せます。
@@ -716,6 +718,30 @@ sequenceDiagram
 | `internal/typebind` | 束縛先の Go パッケージの読み込みと、束縛先の Go 型の解決 |
 | `internal/gosrc` | 生成する Go のソースを書くための道具。GraphQL の名前から Go の名前への変換（`ToGo`）、生成するファイルの import の管理（`Imports`）、整形と書き出し（`WriteFile`） |
 | `client` | ランタイムの HTTP クライアント |
+
+### コードの読み方
+
+gqlgenc のコードを初めて読むときは、出力から入力へさかのぼる順に読むと、各パッケージが何のためにあるかを追いやすくなります。
+
+1. **入力と出力を見比べる**（`testdata/integration/basic/`）: 設定（`.gqlgenc.yml`）・スキーマ（`schema/schema.graphql`）・クエリ（`query/query.graphql`）が入力で、`domain/query_gen.go` と `query/client_gen.go` が出力です。`run_test.go` の `Test_IntegrationTest_*` は、このディレクトリで生成を実行し、出力を `want/*.txt` と比べ、生成したクライアントでテスト用のサーバーを呼びます。`testdata/integration/` の他のディレクトリは、ディレクトリ名の機能やエラーを 1 つずつ扱います
+2. **出力を書くコードを読む**（`plugins/clientgen`・`plugins/querygen`）: `client_gen.go` の Vars 構造体と Operation 値は `plugins/clientgen/template.tmpl` が書きます。`query_gen.go` のドキュメント定数は `plugins/querygen/template.tmpl` が書き、レスポンス型の宣言とメソッドは `plugins/querygen/code_generator.go` の `genCode` が書きます（型の宣言は `writeTypeDecl`、`UnmarshalJSONFrom` は `writeUnmarshalMethod`、`MarshalJSONTo` は `writeMarshalMethod`、getter は `writeGetter`）。テンプレートは 2 つとも短く、分岐の多いレスポンス型は Go のコードで組み立てます
+3. **出力の元になるデータを読む**（`codegen`）: 手順 2 のコードが読むのは、`codegen.Operation`（`operation.go`）と `codegen.ResponseType`・`codegen.Field`（`gotype.go`）です。`GoTypeGenerator.CreateResponseTypes` がクエリの選択をたどり、`newField` が選択の種類（`Scalar`・`Object`・`FragmentSpread`・`InlineFragment`）と Go の型を決めます。型名とフィールドの Go 型の決め方を知りたいときは、ここを読みます
+4. **全体の流れを読む**（`run.go`・`plugins/plugins.go`）: `run.go` の `generateOutputs` が、上の「アーキテクチャと処理フロー」の 3〜8 を順に呼びます。`plugins.GenerateCode` は、modelgen → codegen → querygen → clientgen の順に呼びます
+5. **生成したコードが呼ぶランタイムを読む**（`client`）: `client/operation.go` の `Post`・`Get` から、リクエストの組み立て（`request.go`・`multipart_request.go`）とレスポンスの解析（`response.go`）へ進みます。Subscription は `subscription.go`、フラグメントを含む型の `MarshalJSONTo` が呼ぶ `MergeJSONObject` は `merge.go` にあります。使い方は `client/example_test.go` と `client/example_option_test.go` の Example にまとめてあり、`go test` が出力を確かめます
+
+生成するコードを変えるときに見る場所は次のとおりです。
+
+| 変えたいもの | 見る場所 |
+|---|---|
+| Vars 構造体・Operation 値の形 | `plugins/clientgen/template.tmpl` |
+| レスポンス型の宣言・デコード・エンコード・getter | `plugins/querygen/code_generator.go` |
+| レスポンス型の型名、フィールドの Go 型、束縛した型の使い方 | `codegen/gotype.go` |
+| オペレーションの変数の型、サーバーへ送る Document | `codegen/operation.go` |
+| 生成するファイルの import・整形・書き出し | `internal/gosrc` |
+| 設定のキーとバリデーション | `config` |
+| リクエストの形式とレスポンスの解析 | `client` |
+
+各パッケージのテストは、ケース名に期待する振る舞いを日本語で書いたテーブル駆動テストです。関数の仕様を知りたいときは、同じパッケージの `*_test.go` のケース名を先に読むと早く分かります。
 
 ## 開発
 
