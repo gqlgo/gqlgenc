@@ -3,6 +3,7 @@ package gosrc
 import (
 	"fmt"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -86,19 +87,44 @@ func (s *Imports) TypeString(t types.Type) string {
 	return strings.ReplaceAll(types.TypeString(t, s.Qualifier), "interface{}", "any")
 }
 
-// lines は、import 宣言の中に書く行を返す。名前が used に無い import は書かない。
+// lines は、import 宣言の中に書く行を返す。名前が used に無い import は書かない。used が nil なら、
+// すべての import を書く。
+//
+// goimports と同じく、標準パッケージ (import パスの最初の要素にドットが無いもの) とそれ以外を空行で
+// 分け、それぞれを import パスの順に並べる。
 func (s *Imports) lines(used map[string]bool) string {
-	var lines strings.Builder
+	var std, others []*importSpec
 	for _, spec := range s.specs {
-		if !used[spec.alias] {
+		if used != nil && !used[spec.alias] {
 			continue
 		}
 
-		// パッケージ名のまま参照し、import パスの末尾がパッケージ名のときは、名前を書かない
-		if spec.alias != spec.name || !strings.HasSuffix(spec.path, spec.alias) {
-			lines.WriteString(spec.alias + " ")
+		if first, _, _ := strings.Cut(spec.path, "/"); strings.Contains(first, ".") {
+			others = append(others, spec)
+		} else {
+			std = append(std, spec)
 		}
-		lines.WriteString(strconv.Quote(spec.path) + "\n")
+	}
+
+	var lines strings.Builder
+	for i, group := range [][]*importSpec{std, others} {
+		if len(group) == 0 {
+			continue
+		}
+		if i > 0 && len(std) > 0 {
+			lines.WriteString("\n")
+		}
+
+		slices.SortFunc(group, func(a, b *importSpec) int {
+			return strings.Compare(a.path, b.path)
+		})
+		for _, spec := range group {
+			// パッケージ名のまま参照し、import パスの末尾がパッケージ名のときは、名前を書かない
+			if spec.alias != spec.name || !strings.HasSuffix(spec.path, spec.alias) {
+				lines.WriteString(spec.alias + " ")
+			}
+			lines.WriteString(strconv.Quote(spec.path) + "\n")
+		}
 	}
 
 	return lines.String()
