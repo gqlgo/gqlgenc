@@ -183,6 +183,11 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 	if initErr != nil {
 		return nil, fmt.Errorf("generating core failed: %w", initErr)
 	}
+	// 存在しないパッケージは空のパッケージとしてロードされ、束縛を探しても黙って見つからないだけになる。
+	// bind.fragment.packages はフラグメントを束縛するときにしか引かないため、ここでまとめて確かめる
+	if err := cache.binder.RequireModules(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)); err != nil {
+		return nil, fmt.Errorf("bound packages: %w", err)
+	}
 
 	// gqlgen が Init で読み込んだパッケージ (graphql / introspection / bind.type.named の束縛先) は
 	// fallback で使い回し、二重に読み込まない

@@ -293,6 +293,20 @@ type Query { user: User }`,
 				err:          cmpopts.AnyError,
 			},
 		},
+		{
+			// bind.fragment.packages はフラグメントを束縛するときにしか引かないため、フラグメントの有無に
+			// よらず、束縛を探す前に確かめる
+			name: "bind.fragment.packagesに存在しないパッケージがあればエラー",
+			args: args{
+				cfg: &config.Config{
+					FragmentAutobind: []string{"example.com/does/not/exist"},
+				},
+			},
+			want: want{
+				configModels: nil,
+				err:          cmpopts.AnyError,
+			},
+		},
 	}
 
 	for _, tt := range tests {

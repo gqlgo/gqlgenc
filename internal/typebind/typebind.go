@@ -164,12 +164,9 @@ func (b *Binder) FindType(pkgPath, typeName string) (types.Type, error) {
 // 同じく、エラーにする。
 func (b *Binder) AutobindType(schemaTypeName string, autobindPkgs []string) (string, error) {
 	for _, path := range autobindPkgs {
-		pkg, err := b.pkg(path)
-		if err == nil && pkg.Module == nil {
-			err = fmt.Errorf("package does not belong to any module: %s%s", path, loadErrorsNote(pkg))
-		}
+		pkg, err := b.modulePkg(path)
 		if err != nil {
-			return "", fmt.Errorf("unable to load %s - make sure you're using an import path to a package that exists: %w", path, err)
+			return "", err
 		}
 
 		for _, lookupName := range []string{schemaTypeName, gosrc.ToGo(schemaTypeName)} {
@@ -202,6 +199,34 @@ func (b *Binder) QualifyShortBinding(binding string, autobindPkgs []string) (str
 	}
 
 	return "", false
+}
+
+// RequireModules は、import パス importPaths のパッケージのうち、読み込めないもの・どのモジュールにも
+// 属さないもの (存在しない import パス) があればエラーを返す。autobind (bind.type.packages・
+// bind.fragment.packages) のパッケージを、束縛を探す前に確かめるために使う。
+func (b *Binder) RequireModules(importPaths []string) error {
+	for _, path := range importPaths {
+		if _, err := b.modulePkg(path); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// modulePkg は、autobind のパッケージ importPath を返す。存在しない import パスは、型を 1 つも持たない
+// 空のパッケージとしてロードされ、どの型も束縛されないまま生成が成功してしまうため、gqlgen の
+// autobind と同じく、どのモジュールにも属さないパッケージはエラーにする。
+func (b *Binder) modulePkg(importPath string) (*packages.Package, error) {
+	pkg, err := b.pkg(importPath)
+	if err == nil && pkg.Module == nil {
+		err = fmt.Errorf("package does not belong to any module: %s%s", importPath, loadErrorsNote(pkg))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("unable to load %s - make sure you're using an import path to a package that exists: %w", importPath, err)
+	}
+
+	return pkg, nil
 }
 
 func (b *Binder) pkg(importPath string) (*packages.Package, error) {
