@@ -128,7 +128,9 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			},
 			want: want{
 				data: &map[string]any{},
-				err:  errors.New(`failed to decode response data: json: cannot unmarshal JSON string into Go map[string]interface {}`),
+				// json/v2 randomizes the wording of its error messages ("cannot" / "unable to") per process, so
+				// the error is compared by the kind of the JSON value and the Go type, not by its message
+				err: &json.SemanticError{JSONKind: '"', GoType: reflect.TypeFor[map[string]any]()},
 			},
 		},
 		{
@@ -243,23 +245,27 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			if (err == nil) != (tt.want.err == nil) {
 				t.Errorf("unmarshalResponse() error:\nwant: %v\n got: %v", tt.want.err, err)
 			} else if err != nil && tt.want.err != nil {
-				// Special handling for GraphQL errors
-				var gqlErrs gqlerror.List
-				var wantGqlErrs gqlerror.List
-				if errors.As(err, &gqlErrs) && errors.As(tt.want.err, &wantGqlErrs) {
+				wantSemanticErr, wantIsSemanticErr := errors.AsType[*json.SemanticError](tt.want.err)
+				gqlErrs, gotIsGqlErrs := errors.AsType[gqlerror.List](err)
+				wantGqlErrs, wantIsGqlErrs := errors.AsType[gqlerror.List](tt.want.err)
+
+				switch {
+				case wantIsSemanticErr:
+					// json/v2 randomizes the wording of its error messages, so compare the fields instead
+					gotSemanticErr, ok := errors.AsType[*json.SemanticError](err)
+					if !ok {
+						t.Errorf("unmarshalResponse() error type:\nwant: *json.SemanticError\n got: %v", err)
+					} else if gotSemanticErr.JSONKind != wantSemanticErr.JSONKind || gotSemanticErr.GoType != wantSemanticErr.GoType {
+						t.Errorf("unmarshalResponse() semantic error:\nwant: JSON kind %v into %v\n got: JSON kind %v into %v",
+							wantSemanticErr.JSONKind, wantSemanticErr.GoType, gotSemanticErr.JSONKind, gotSemanticErr.GoType)
+					}
+				case gotIsGqlErrs && wantIsGqlErrs:
 					// Compare GraphQL errors
 					if !cmp.Equal(gqlErrs, wantGqlErrs) {
 						t.Errorf("unmarshalResponse() GraphQL error:\nwant: %v\n got: %v", tt.want.err, err)
 					}
-				} else {
-					// json/v2 nondeterministically uses either "cannot unmarshal" or "unable to unmarshal",
-					// which mean the same, so normalize the wording before comparing
-					normalize := func(s string) string {
-						return strings.ReplaceAll(s, "unable to unmarshal", "cannot unmarshal")
-					}
-					if normalize(tt.want.err.Error()) != normalize(err.Error()) {
-						t.Errorf("unmarshalResponse() error message:\nwant: %v\n got: %v", tt.want.err.Error(), err.Error())
-					}
+				case tt.want.err.Error() != err.Error():
+					t.Errorf("unmarshalResponse() error message:\nwant: %v\n got: %v", tt.want.err.Error(), err.Error())
 				}
 			}
 
