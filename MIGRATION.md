@@ -1,5 +1,7 @@
 # Migration Guide from v0 to v1
 
+English | [日本語](./MIGRATION.ja.md)
+
 v1.0.0-alpha1 is a complete rewrite of v0.x. See [CHANGELOG.md](./CHANGELOG.md) for the full picture of the changes.
 
 ## 1. Requirements and module path
