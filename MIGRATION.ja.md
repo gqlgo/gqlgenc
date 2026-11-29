@@ -154,7 +154,7 @@ authInterceptor := func(ctx context.Context, req *http.Request,
 c := clientv2.NewClient(http.DefaultClient, endpoint, nil, authInterceptor)
 ```
 
-v1 では `Option`（`func(*http.Client) *http.Client`）と自前の `http.RoundTripper` で置き換えます。gqlgenc は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などのヘルパーを一切提供しません。
+v1 では `HTTPOption`（`func(*http.Client) *http.Client`）と自前の `http.RoundTripper` で置き換えます。gqlgenc は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などのヘルパーを一切提供しません。`NewClient`・`Post`・`Get`・`Subscribe` は `...client.Option` を受け取ります。`Option` は `HTTPOption` と `client.MarshalOptions` の戻り値が実装する interface で、名前の無い関数の値は `client.HTTPOption(f)` で変換して渡します。
 
 ```go
 // ヘッダー付与・認証などは自前の http.RoundTripper で行う。RoundTripper は
@@ -167,9 +167,9 @@ func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
     return t.base.RoundTrip(req)
 }
 
-// gqlgenc はヘルパーを提供しないので、transport を包む Option は自分で書く。
+// gqlgenc はヘルパーを提供しないので、transport を包む HTTPOption は自分で書く。
 // 共有 http.Client を汚さないようコピーしてから transport を差し替える。
-withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.Option {
+withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.HTTPOption {
     return func(c *http.Client) *http.Client {
         base := c.Transport
         if base == nil {
@@ -196,7 +196,7 @@ v0 の `RequestInterceptor`（`func(ctx, req, gqlInfo, res, next) error`）の�
 - `ctx` / `req` — `req`（と `req.Context()`）をそのまま使う
 - `gqlInfo`（パース済みの Query / Variables / OperationName）— transport が見るのはシリアライズ後の JSON ボディ。必要であればボディを `{"query": ..., "variables": ..., "operationName": ...}` としてデコードして参照する
 - `res`（デコード済みレスポンス）— デコードは transport の後段で行われるため、型付きの `res` は transport からは見えない。レスポンスを加工したい場合はレスポンスボディの JSON を書き換えれば、その後のデコード結果に反映される
-- `ChainInterceptor` — `withTransport` で包んだ Option を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
+- `ChainInterceptor` — `withTransport` で包んだ HTTPOption を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
 
 詳細は [README.ja.md](./README.ja.md) の「HTTP のカスタマイズ（ヘッダー・認証）」セクションを参照してください。
 
@@ -294,7 +294,7 @@ type UserOperation_User_User struct {
 
 ## 8. ワイヤー上の挙動変更
 
-- nil スライスは `[]`、nil マップは `{}` として送信されます（v0 は `null`）。`null` を送るにはポインタ型（nil の `*[]T`）を使うか、独自構造体ではフィールドに `format:emitnull` タグを指定してください
+- nil スライスは `[]`、nil マップは `{}` として送信されます（v0 は `null`）。`null` で送り続けるには、`client.MarshalOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))` を `NewClient` に渡してください（README.ja.md の「[variables のエンコード](./README.ja.md#variables-のエンコードmarshaloptions)」）。1 つのフィールドだけなら、ポインタ型（nil の `*[]T`）も `null` で送られます。struct tag の `format:emitnull` は標準ライブラリの `encoding/json/v2` では使えず、付けるとエンコードに失敗します
 - undefined / null / 値の3状態を `graphql.Omittable` + `omitzero` で表現できるようになりました（nullable な変数・input フィールド）
 - クエリドキュメントはミニファイされて送信されます
 - `Accept` ヘッダーで `application/graphql-response+json` をネゴシエーションします

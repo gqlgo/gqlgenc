@@ -2,6 +2,8 @@ package client
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +18,7 @@ import (
 
 // withHeader adds static headers to a request via a RoundTripper, used to
 // exercise per-call WithRoundTripper.
-func withHeader(h http.Header) Option {
+func withHeader(h http.Header) HTTPOption {
 	return clientopt.WithRoundTripper(func(base http.RoundTripper) http.RoundTripper {
 		return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			ctx := req.Context()
@@ -43,15 +45,30 @@ func TestPost(t *testing.T) {
 	}
 
 	type getUserVars struct {
-		ID   string `json:"id"`
-		Size *int   `json:"size"`
+		ID     string            `json:"id"`
+		Size   *int              `json:"size"`
+		Roles  []string          `json:"roles"`
+		Filter map[string]string `json:"filter"`
 	}
 
+	getUser := Operation[Query, getUserVars, user]{
+		Name:     "GetUser",
+		Document: "query GetUser($id: ID!) { user(id: $id) { name } }",
+	}
+
+	nilAsNull := MarshalOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+
+	// rolesCount encodes a []string as its length, standing in for a marshaler the caller passes.
+	rolesCount := MarshalOptions(json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, roles []string) error {
+		return enc.WriteToken(jsontext.Int(int64(len(roles))))
+	})))
+
 	type args struct {
-		op       Operation[Query, getUserVars, user]
-		vars     getUserVars
-		respBody string
-		options  []Option
+		op            Operation[Query, getUserVars, user]
+		vars          getUserVars
+		respBody      string
+		clientOptions []Option
+		options       []Option
 	}
 
 	type want struct {
@@ -78,7 +95,7 @@ func TestPost(t *testing.T) {
 				respBody: `{"data":{"name":"John Doe"}}`,
 			},
 			want: want{
-				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null},"operationName":"GetUser"}`,
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				user:        &user{Name: "John Doe"},
 			},
 		},
@@ -94,7 +111,7 @@ func TestPost(t *testing.T) {
 				respBody: `{"data":{"name":"Partial"},"errors":[{"message":"not found"}]}`,
 			},
 			want: want{
-				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null},"operationName":"GetUser"}`,
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				user:        &user{Name: "Partial"},
 				err:         cmpopts.AnyError,
 			},
@@ -117,7 +134,7 @@ func TestPost(t *testing.T) {
 				},
 			},
 			want: want{
-				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null},"operationName":"GetUser"}`,
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type":  []string{"application/json;charset=utf-8"},
 					"Accept":        []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
@@ -144,7 +161,7 @@ func TestPost(t *testing.T) {
 				},
 			},
 			want: want{
-				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null},"operationName":"GetUser"}`,
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type": []string{"application/json"},
 					"Accept":       []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
@@ -164,12 +181,70 @@ func TestPost(t *testing.T) {
 				respBody: `{"data":{"name":"John Doe"}}`,
 			},
 			want: want{
-				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null},"operationName":"GetUser"}`,
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type": []string{"application/json;charset=utf-8"},
 					"Accept":       []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
 				},
 				user: &user{Name: "John Doe"},
+			},
+		},
+		{
+			// MarshalOptions passed to NewClient apply to every call: nil slices and maps are sent as null, as v0 did
+			name: "MarshalOptions passed to NewClient send nil slices and maps as null",
+			args: args{
+				op:            getUser,
+				vars:          getUserVars{ID: "1"},
+				respBody:      `{"data":{"name":"John Doe"}}`,
+				clientOptions: []Option{nilAsNull},
+			},
+			want: want{
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":null,"filter":null},"operationName":"GetUser"}`,
+				user:        &user{Name: "John Doe"},
+			},
+		},
+		{
+			// MarshalOptions passed to a call apply on top of the client's, and a later option of the same kind wins
+			name: "MarshalOptions passed to Post override those of the client",
+			args: args{
+				op:            getUser,
+				vars:          getUserVars{ID: "1"},
+				respBody:      `{"data":{"name":"John Doe"}}`,
+				clientOptions: []Option{nilAsNull},
+				options:       []Option{MarshalOptions(json.FormatNilSliceAsNull(false))},
+			},
+			want: want{
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":null},"operationName":"GetUser"}`,
+				user:        &user{Name: "John Doe"},
+			},
+		},
+		{
+			// Marshalers the caller passes with json.WithMarshalers are used for the types they handle
+			name: "marshalers passed with MarshalOptions encode the variables",
+			args: args{
+				op:       getUser,
+				vars:     getUserVars{ID: "1", Roles: []string{"admin", "editor"}},
+				respBody: `{"data":{"name":"John Doe"}}`,
+				options:  []Option{rolesCount},
+			},
+			want: want{
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":2,"filter":{}},"operationName":"GetUser"}`,
+				user:        &user{Name: "John Doe"},
+			},
+		},
+		{
+			// A nil Option and a nil HTTPOption are ignored instead of panicking
+			name: "ignores a nil Option and a nil HTTPOption",
+			args: args{
+				op:            getUser,
+				vars:          getUserVars{ID: "1"},
+				respBody:      `{"data":{"name":"John Doe"}}`,
+				clientOptions: []Option{nil, HTTPOption(nil)},
+				options:       []Option{nil, HTTPOption(nil)},
+			},
+			want: want{
+				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
+				user:        &user{Name: "John Doe"},
 			},
 		},
 	}
@@ -193,7 +268,8 @@ func TestPost(t *testing.T) {
 				}, nil
 			})
 
-			c := NewClient("https://example.com/graphql", clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return rt }))
+			clientOptions := append([]Option{HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return rt }))}, tt.args.clientOptions...)
+			c := NewClient("https://example.com/graphql", clientOptions...)
 
 			got, err := c.Post(t.Context(), tt.args.op, tt.args.vars, tt.args.options...)
 
@@ -246,7 +322,7 @@ func TestPost_Errors(t *testing.T) {
 		rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("boom")
 		})
-		c := NewClient("https://example.com/graphql", clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return rt }))
+		c := NewClient("https://example.com/graphql", HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return rt })))
 
 		if _, err := c.Post(t.Context(), op, vars{}); err == nil {
 			t.Error("no error was returned for a transport error")

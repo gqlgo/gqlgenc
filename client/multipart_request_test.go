@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"io"
 	"net/textproto"
@@ -39,9 +40,10 @@ func newUpload(t *testing.T, name, content string) graphql.Upload {
 
 func TestNewPostRequestUpload(t *testing.T) {
 	type args struct {
-		operationName string
-		query         string
-		variables     func(t *testing.T) any
+		operationName  string
+		query          string
+		variables      func(t *testing.T) any
+		marshalOptions []json.Options
 	}
 
 	type want struct {
@@ -420,13 +422,60 @@ func TestNewPostRequestUpload(t *testing.T) {
 				},
 			},
 		},
+		{
+			// A caller's marshaler (from MarshalOptions) is joined with gqlgenc's: it encodes the types it
+			// handles, and an Upload still becomes a file part
+			name: "uploads a file and encodes the variables with a marshaler passed with MarshalOptions",
+			args: args{
+				operationName: "UploadFiles",
+				query:         "mutation UploadFiles($ids: [ID!], $file: Upload!) { uploadFiles(ids: $ids, file: $file) }",
+				variables: func(t *testing.T) any {
+					t.Helper()
+					return map[string]any{
+						"ids":  []string{"1", "2"},
+						"file": newUpload(t, "test.txt", "test content"),
+					}
+				},
+				marshalOptions: []json.Options{
+					json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, ids []string) error {
+						return enc.WriteToken(jsontext.Int(int64(len(ids))))
+					})),
+				},
+			},
+			want: want{
+				multipart:          true,
+				operationsContains: []string{`"file":null`, `"ids":2`},
+				mapping: map[string][]string{
+					"0": {"variables.file"},
+				},
+				files: map[string]string{
+					"0": "test content",
+				},
+			},
+		},
+		{
+			// MarshalOptions apply to a request without files too
+			name: "sends a nil slice as null with MarshalOptions",
+			args: args{
+				operationName: "DeleteTags",
+				query:         "mutation DeleteTags($ids: [ID!]) { deleteTags(ids: $ids) }",
+				variables: func(t *testing.T) any {
+					t.Helper()
+					return map[string]any{"ids": []string(nil)}
+				},
+				marshalOptions: []json.Options{json.FormatNilSliceAsNull(true)},
+			},
+			want: want{
+				bodyContains: []string{`"variables":{"ids":null}`},
+			},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Vars is any so that the cases can use variables of different types
 			op := Operation[Mutation, any, struct{}]{Name: tt.args.operationName, Document: tt.args.query}
-			got, err := newPostRequest(t.Context(), "http://example.com/graphql", op, tt.args.variables(t))
+			got, err := newPostRequest(t.Context(), "http://example.com/graphql", op, tt.args.variables(t), tt.args.marshalOptions...)
 			if diff := cmp.Diff(tt.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Fatalf("newPostRequest() error diff(-want +got): %s", diff)
 			}

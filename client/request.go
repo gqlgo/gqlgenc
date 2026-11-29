@@ -38,8 +38,9 @@ type request struct {
 }
 
 // newPostRequest builds a GraphQL-over-HTTP POST request for op with vars. Taking the Operation keeps the
-// operation name, the document and the variables type together, so they cannot be mixed up.
-func newPostRequest[Kind httpKind, Vars, Res any](ctx context.Context, endpoint string, op Operation[Kind, Vars, Res], vars Vars) (*http.Request, error) {
+// operation name, the document and the variables type together, so they cannot be mixed up. marshalOpts are the
+// json/v2 options from MarshalOptions.
+func newPostRequest[Kind httpKind, Vars, Res any](ctx context.Context, endpoint string, op Operation[Kind, Vars, Res], vars Vars, marshalOpts ...json.Options) (*http.Request, error) {
 	graphqlRequest := &request{
 		Query:         op.Document,
 		Variables:     vars,
@@ -48,7 +49,7 @@ func newPostRequest[Kind httpKind, Vars, Res any](ctx context.Context, endpoint 
 
 	uploads := &uploadCollector{}
 	requestBody := &bytes.Buffer{}
-	if err := json.MarshalWrite(requestBody, graphqlRequest, json.WithMarshalers(uploads.marshalers())); err != nil {
+	if err := json.MarshalWrite(requestBody, graphqlRequest, encodeOptions(uploads.marshalers(), marshalOpts...)); err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}
 
@@ -72,14 +73,15 @@ func newPostRequest[Kind httpKind, Vars, Res any](ctx context.Context, endpoint 
 
 // newGetRequest builds a GraphQL-over-HTTP GET request for the query op, encoding the document, the operation
 // name and vars into the URL query string. Only query operations are accepted, as with Get. A GET request has
-// no body, so file uploads are not supported; use Post for operations with graphql.Upload variables.
-func newGetRequest[Vars, Res any](ctx context.Context, endpoint string, op Operation[Query, Vars, Res], vars Vars) (*http.Request, error) {
+// no body, so file uploads are not supported; use Post for operations with graphql.Upload variables. marshalOpts
+// are the json/v2 options from MarshalOptions.
+func newGetRequest[Vars, Res any](ctx context.Context, endpoint string, op Operation[Query, Vars, Res], vars Vars, marshalOpts ...json.Options) (*http.Request, error) {
 	query, operationName := op.Document, op.Name
 
 	// Find Uploads with the same marshalers as Post. Encoding as is would put an Upload with a nil File, or an
 	// Upload wrapped in graphql.Omittable, into the URL as JSON without an error.
 	uploads := &uploadCollector{}
-	varsJSON, err := json.Marshal(vars, json.WithMarshalers(uploads.marshalers()))
+	varsJSON, err := json.Marshal(vars, encodeOptions(uploads.marshalers(), marshalOpts...))
 	if err != nil {
 		return nil, fmt.Errorf("encode variables: %w", err)
 	}

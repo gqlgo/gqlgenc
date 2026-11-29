@@ -154,7 +154,7 @@ authInterceptor := func(ctx context.Context, req *http.Request,
 c := clientv2.NewClient(http.DefaultClient, endpoint, nil, authInterceptor)
 ```
 
-In v1, replace it with an `Option` (`func(*http.Client) *http.Client`) and your own `http.RoundTripper`. gqlgenc provides no helpers such as `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader`.
+In v1, replace it with an `HTTPOption` (`func(*http.Client) *http.Client`) and your own `http.RoundTripper`. gqlgenc provides no helpers such as `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader`. `NewClient`, `Post`, `Get` and `Subscribe` take `...client.Option`, an interface that `HTTPOption` and the result of `client.MarshalOptions` implement; convert a bare function value with `client.HTTPOption(f)`.
 
 ```go
 // Add headers, authentication and the like in your own http.RoundTripper. The RoundTripper
@@ -167,9 +167,9 @@ func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
     return t.base.RoundTrip(req)
 }
 
-// gqlgenc provides no helpers, so write the Option that wraps the transport yourself.
+// gqlgenc provides no helpers, so write the HTTPOption that wraps the transport yourself.
 // Copy the client before replacing the transport so the shared http.Client is not modified.
-withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.Option {
+withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.HTTPOption {
     return func(c *http.Client) *http.Client {
         base := c.Transport
         if base == nil {
@@ -196,7 +196,7 @@ The arguments of v0's `RequestInterceptor` (`func(ctx, req, gqlInfo, res, next) 
 - `ctx` / `req` — use `req` (and `req.Context()`) as is
 - `gqlInfo` (the parsed Query / Variables / OperationName) — the transport sees the serialized JSON body. If needed, decode the body as `{"query": ..., "variables": ..., "operationName": ...}`
 - `res` (the decoded response) — decoding happens after the transport, so the typed `res` is not visible from the transport. To modify the response, rewrite the JSON of the response body; the change is reflected in the decoded result
-- `ChainInterceptor` — pass several Options wrapped with `withTransport` to `NewClient` instead. The one passed later becomes the outer one (the one run first)
+- `ChainInterceptor` — pass several HTTPOptions wrapped with `withTransport` to `NewClient` instead. The one passed later becomes the outer one (the one run first)
 
 See the "Customizing HTTP (Headers and Authentication)" section of [README.md](./README.md) for details.
 
@@ -294,7 +294,7 @@ type UserOperation_User_User struct {
 
 ## 8. Changes in behavior on the wire
 
-- A nil slice is sent as `[]` and a nil map as `{}` (v0 sent `null`). To send `null`, use a pointer type (a nil `*[]T`), or in your own structs put the `format:emitnull` tag on the field
+- A nil slice is sent as `[]` and a nil map as `{}` (v0 sent `null`). To keep sending `null`, pass `client.MarshalOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))` to `NewClient` (see "[Encoding Variables](./README.md#encoding-variables-marshaloptions)" in the README). For one field, a pointer type (a nil `*[]T`) is sent as `null` too. The `format:emitnull` struct tag option is not available in the standard library's `encoding/json/v2`, and encoding fails with it
 - The three states undefined / null / value can now be expressed with `graphql.Omittable` + `omitzero` (nullable variables and input fields)
 - Query documents are sent minified
 - The `Accept` header negotiates `application/graphql-response+json`

@@ -101,9 +101,9 @@ func Test_IntegrationTest_ModelGen(t *testing.T) {
 			compareFiles(t, "./want/client_gen.go.txt", "query/client_gen.go")
 
 			captured := &bytes.Buffer{}
-			rawClient := client.NewClient("http://local/graphql", clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
+			rawClient := client.NewClient("http://local/graphql", client.HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
 				return &cannedRoundTripper{response: tt.response, captured: captured}
-			}))
+			})))
 
 			tt.check(t, rawClient, captured)
 		})

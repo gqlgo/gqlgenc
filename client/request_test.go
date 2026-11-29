@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"io"
 	"net/http"
@@ -144,9 +145,10 @@ func TestNewGetRequest(t *testing.T) {
 	t.Parallel()
 
 	type args struct {
-		operationName string
-		query         string
-		variables     any
+		operationName  string
+		query          string
+		variables      any
+		marshalOptions []json.Options
 	}
 
 	type want struct {
@@ -156,6 +158,24 @@ func TestNewGetRequest(t *testing.T) {
 		hasVariables  bool
 		err           error
 	}
+
+	// listVars has a nil slice and a nil map, and a nil slice inside an Omittable
+	type listVars struct {
+		IDs    []string                    `json:"ids"`
+		Filter map[string]string           `json:"filter"`
+		Tags   graphql.Omittable[[]string] `json:"tags,omitzero"`
+	}
+
+	// fileVars has a value that a caller's marshaler encodes, and an Upload
+	type fileVars struct {
+		IDs  []string        `json:"ids"`
+		File *graphql.Upload `json:"file"`
+	}
+
+	// idsCount encodes a []string as its length, standing in for a marshaler the caller passes
+	idsCount := json.WithMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, ids []string) error {
+		return enc.WriteToken(jsontext.Int(int64(len(ids))))
+	}))
 
 	tests := []struct {
 		name string
@@ -247,6 +267,66 @@ func TestNewGetRequest(t *testing.T) {
 				hasVariables:  true,
 			},
 		},
+		{
+			// Without MarshalOptions the json/v2 defaults apply: a nil slice is [] and a nil map is {}
+			name: "sends a nil slice as [] and a nil map as {} by default",
+			args: args{
+				operationName: "ListUsers",
+				query:         "query ListUsers($ids: [ID!], $filter: Filter, $tags: [String!]) { users(ids: $ids) { name } }",
+				variables:     listVars{Tags: graphql.OmittableOf([]string(nil))},
+			},
+			want: want{
+				query:         "query ListUsers($ids: [ID!], $filter: Filter, $tags: [String!]) { users(ids: $ids) { name } }",
+				operationName: "ListUsers",
+				variables:     `{"ids":[],"filter":{},"tags":[]}`,
+				hasVariables:  true,
+			},
+		},
+		{
+			// MarshalOptions reach the value inside an Omittable too
+			name: "sends nil slices and maps as null with MarshalOptions, inside an Omittable too",
+			args: args{
+				operationName:  "ListUsers",
+				query:          "query ListUsers($ids: [ID!], $filter: Filter, $tags: [String!]) { users(ids: $ids) { name } }",
+				variables:      listVars{Tags: graphql.OmittableOf([]string(nil))},
+				marshalOptions: []json.Options{json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true)},
+			},
+			want: want{
+				query:         "query ListUsers($ids: [ID!], $filter: Filter, $tags: [String!]) { users(ids: $ids) { name } }",
+				operationName: "ListUsers",
+				variables:     `{"ids":null,"filter":null,"tags":null}`,
+				hasVariables:  true,
+			},
+		},
+		{
+			// A caller's marshaler is used for the types it handles
+			name: "encodes the variables with a marshaler passed with MarshalOptions",
+			args: args{
+				operationName:  "ListUsers",
+				query:          "query ListUsers($ids: [ID!]) { users(ids: $ids) { name } }",
+				variables:      fileVars{IDs: []string{"1", "2"}},
+				marshalOptions: []json.Options{idsCount},
+			},
+			want: want{
+				query:         "query ListUsers($ids: [ID!]) { users(ids: $ids) { name } }",
+				operationName: "ListUsers",
+				variables:     `{"ids":2,"file":null}`,
+				hasVariables:  true,
+			},
+		},
+		{
+			// A caller's marshaler does not replace gqlgenc's, so an Upload is still found and is an error
+			name: "variables containing an Upload are an error even with a marshaler passed with MarshalOptions",
+			args: args{
+				operationName:  "GetFile",
+				query:          "query GetFile($ids: [ID!], $file: Upload) { file(file: $file) }",
+				variables:      fileVars{IDs: []string{"1"}, File: &graphql.Upload{File: strings.NewReader("content"), Filename: "a.txt"}},
+				marshalOptions: []json.Options{idsCount},
+			},
+			want: want{
+				err: errUploadInGetRequest,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -255,7 +335,7 @@ func TestNewGetRequest(t *testing.T) {
 
 			// Vars is any so that the cases can use variables of different types
 			op := Operation[Query, any, struct{}]{Name: tt.args.operationName, Document: tt.args.query}
-			req, err := newGetRequest(t.Context(), "http://example.com/graphql", op, tt.args.variables)
+			req, err := newGetRequest(t.Context(), "http://example.com/graphql", op, tt.args.variables, tt.args.marshalOptions...)
 
 			if diff := cmp.Diff(tt.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("error diff(-want +got): %s", diff)

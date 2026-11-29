@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"net/http"
 
 	"github.com/coder/websocket"
 
@@ -17,18 +16,19 @@ import (
 // SubscriptionClient executes subscription operations over a WebSocket
 // connection using the graphql-transport-ws protocol.
 type SubscriptionClient struct {
-	client     *http.Client
+	settings   settings
 	wsEndpoint string
 }
 
 // NewSubscriptionClient creates a client for subscription operations.
 //
 // endpoint is the WebSocket endpoint (ws:// or wss://). Customize the
-// HTTP/handshake behaviour (headers, auth) by passing your own Option that
-// returns the http.Client to use; gqlgenc ships no option helpers.
+// HTTP/handshake behaviour (headers, auth) by passing your own HTTPOption that
+// returns the http.Client to use; gqlgenc ships no HTTP option helpers.
+// MarshalOptions change how the variables in the subscribe message are encoded.
 func NewSubscriptionClient(endpoint string, options ...Option) *SubscriptionClient {
 	return &SubscriptionClient{
-		client:     applyOptions(http.DefaultClient, options),
+		settings:   newSettings(options),
 		wsEndpoint: endpoint,
 	}
 }
@@ -79,7 +79,7 @@ func (c *SubscriptionClient) Subscribe[Vars, Res any](ctx context.Context, op Op
 	return func(yield func(*Res, error) bool) {
 		//nolint:bodyclose // coder/websocket does not require closing the handshake response body
 		conn, _, err := websocket.Dial(ctx, cc.wsEndpoint, &websocket.DialOptions{
-			HTTPClient:   cc.client,
+			HTTPClient:   cc.settings.httpClient,
 			Subprotocols: []string{graphqlTransportWSSubprotocol},
 		})
 		if err != nil {
@@ -95,7 +95,7 @@ func (c *SubscriptionClient) Subscribe[Vars, Res any](ctx context.Context, op Op
 		}
 
 		const subscriptionID = "1"
-		if err := writeSubscribe(ctx, conn, subscriptionID, op.Name, op.Document, vars); err != nil {
+		if err := writeSubscribe(ctx, conn, subscriptionID, op.Name, op.Document, vars, cc.settings.marshalOptions...); err != nil {
 			yield(nil, err)
 			return
 		}
@@ -142,7 +142,7 @@ func (c *SubscriptionClient) Subscribe[Vars, Res any](ctx context.Context, op Op
 // It never mutates c, so options passed to Subscribe affect only that call.
 func (c *SubscriptionClient) withOptions(options ...Option) *SubscriptionClient {
 	cc := *c
-	cc.client = applyOptions(cc.client, options)
+	cc.settings = c.settings.with(options)
 
 	return &cc
 }
@@ -173,13 +173,15 @@ func (c *SubscriptionClient) handshake(ctx context.Context, conn *websocket.Conn
 	}
 }
 
-// writeSubscribe sends a subscribe message carrying the GraphQL request.
-func writeSubscribe(ctx context.Context, conn *websocket.Conn, id, operationName, query string, vars any) error {
+// writeSubscribe sends a subscribe message carrying the GraphQL request. It encodes graphql.Omittable with the
+// same marshaler as Post, so the json/v2 options in marshalOpts (from MarshalOptions) also reach the value inside.
+// A subscription cannot send files, so it does not collect graphql.Upload.
+func writeSubscribe(ctx context.Context, conn *websocket.Conn, id, operationName, query string, vars any, marshalOpts ...json.Options) error {
 	payload, err := json.Marshal(&request{
 		Query:         query,
 		Variables:     vars,
 		OperationName: operationName,
-	})
+	}, encodeOptions(json.MarshalToFunc(marshalOmittable), marshalOpts...))
 	if err != nil {
 		return fmt.Errorf("failed to encode subscribe payload: %w", err)
 	}

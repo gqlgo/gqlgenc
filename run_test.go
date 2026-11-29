@@ -362,9 +362,9 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 
 			rawClient := client.NewClient(
 				"http://local/graphql",
-				clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
+				client.HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
 					return handlerRoundTripper{handler: srv}
-				}),
+				})),
 			)
 
 			// Query
@@ -1147,9 +1147,9 @@ func Test_Subscription(t *testing.T) {
 				// call it before reading the URL
 				httpClient := httpServer.Client()
 
-				subClient := client.NewSubscriptionClient(httpServer.URL, clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
+				subClient := client.NewSubscriptionClient(httpServer.URL, client.HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {
 					return httpClient.Transport
-				}))
+				})))
 
 				ctx := t.Context()
 

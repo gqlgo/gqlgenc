@@ -19,7 +19,7 @@ v0 からの移行手順は [MIGRATION.md](./MIGRATION.md) を参照してくだ
 - シンプルな実装コード
 - 最小のConfig、設定より規約
 - モダンな言語機能の採用
-- **`http.Client` の責務を持たず、ユーザに全権を渡す** — HTTP の操作（ヘッダー・認証・タイムアウト・ロギング・リトライなど）は標準 `net/http`（`http.RoundTripper`）と自前の `Option` に寄せ、GraphQL クライアント自身はオプションヘルパーを一切持たない
+- **`http.Client` の責務を持たず、ユーザに全権を渡す** — HTTP の操作（ヘッダー・認証・タイムアウト・ロギング・リトライなど）は標準 `net/http`（`http.RoundTripper`）と自前の `HTTPOption` に寄せ、GraphQL クライアント自身は HTTP のオプションヘルパーを一切持たない
 
 ## 動作要件
 
@@ -360,16 +360,18 @@ Name: graphql.OmittableOf(&name),
 
 - `client.NewClient(endpoint string, options ...Option) *Client` — query / mutation 用のクライアント（`Post` / `Get`）
 - `client.NewSubscriptionClient(endpoint string, options ...Option) *SubscriptionClient` — subscription 用のクライアント（`Subscribe`）。endpoint は WebSocket URL（`ws://` / `wss://`）を直接渡す
-- `client.Option`（`func(*http.Client) *http.Client`）— 使用する `http.Client` を返す関数。gqlgenc はヘルパーを一切提供せず、ユーザが自分で書く。`NewClient` / `NewSubscriptionClient` に渡すか、`Post` / `Get` / `Subscribe` に渡すと**その呼び出しだけ**に適用される。`Option` 内で `http.Client` をコピーして返せば、基底クライアントや共有 `http.Client`（`http.DefaultClient` など）を汚さない
+- `client.Option` — クライアントを設定する。`NewClient` / `NewSubscriptionClient` に渡すか、`Post` / `Get` / `Subscribe` に渡すと、クライアントの設定に重ねて**その呼び出しだけ**に適用される。`Option` は `HTTPOption` か `MarshalOptions` の戻り値で、gqlgenc の外では実装できない。nil の `Option` は無視される
+- `client.HTTPOption`（`func(*http.Client) *http.Client`）— 使用する `http.Client` を返す関数。gqlgenc は HTTP のヘルパーを一切提供せず、ユーザが自分で書く。`HTTPOption` 内で `http.Client` をコピーして返せば、基底クライアントや共有 `http.Client`（`http.DefaultClient` など）を汚さない。名前の無い `func(*http.Client) *http.Client` 型の関数の値は `client.HTTPOption(f)` で変換する
+- `client.MarshalOptions(opts ...json.Options) Option` — variables のエンコードに `encoding/json/v2` のオプションを足す（「[variables のエンコード](#variables-のエンコードmarshaloptions)」）
 - `client.Operation[Kind, Vars, Res]` / `(*Client).Post[Kind, Vars, Res](ctx, op, vars, options...)` — clientgen が生成する Operation 値を型付き variables で実行するジェネリックメソッド（Go 1.27 の generic methods を使用）。`Kind` は `client.Query` / `client.Mutation` / `client.Subscription` のいずれかで、`Post` は query / mutation のみ受け付ける
 - `(*Client).Get[Vars, Res](ctx, op, vars, options...)` — query オペレーションを HTTP GET で実行する。variables は URL に JSON エンコードされる。GraphQL 仕様により GET は mutation に使えず、`Kind` の型制約でコンパイル時に防がれる
 - `(*SubscriptionClient).Subscribe[Vars, Res](ctx, op, vars, options...) iter.Seq2[*Res, error]` — subscription オペレーションを WebSocket で実行し、結果を逐次返すイテレータを返す
 
-それぞれの動くコード例は、`client` パッケージの Example テスト（`client/example_test.go`・`client/example_option_test.go`）にあります。`Post`・ファイルアップロード・`Get`・GraphQL エラーと HTTP エラーの取り出し・`Subscribe`・`Option` の書き方を扱い、`go test` が出力を確かめます。
+それぞれの動くコード例は、`client` パッケージの Example テスト（`client/example_test.go`・`client/example_option_test.go`）にあります。`Post`・ファイルアップロード・`Get`・GraphQL エラーと HTTP エラーの取り出し・`Subscribe`・`HTTPOption` の書き方・`MarshalOptions` を扱い、`go test` が出力を確かめます。
 
 ### HTTP のカスタマイズ（ヘッダー・認証）
 
-**設計方針**: gqlgenc は `http.Client` の設定責務を持たず、ユーザに全権を渡します。ヘッダー付与・認証・タイムアウト・ロギング・リトライ・テスト用 transport などは、すべて標準の `net/http`（`http.RoundTripper`）と自前の `Option` で行います。GraphQL クライアント自身は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などの**オプションヘルパーを一切提供しません**（v0 の Interceptor も廃止）。`Option` は `func(*http.Client) *http.Client` なので、使用する `http.Client` を自由に組み立てて返せます。
+**設計方針**: gqlgenc は `http.Client` の設定責務を持たず、ユーザに全権を渡します。ヘッダー付与・認証・タイムアウト・ロギング・リトライ・テスト用 transport などは、すべて標準の `net/http`（`http.RoundTripper`）と自前の `HTTPOption` で行います。GraphQL クライアント自身は `WithRoundTripper` / `WithHTTPClient` / `WithHTTPHeader` などの **HTTP のオプションヘルパーを一切提供しません**（v0 の Interceptor も廃止）。`HTTPOption` は `func(*http.Client) *http.Client` なので、使用する `http.Client` を自由に組み立てて返せます。
 
 ```go
 // ヘッダー付与・認証などは自前の http.RoundTripper で行う。RoundTripper は
@@ -382,9 +384,9 @@ func (t authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
     return t.base.RoundTrip(req)
 }
 
-// gqlgenc はヘルパーを提供しないので、transport を包む Option は自分で書く。
+// gqlgenc はヘルパーを提供しないので、transport を包む HTTPOption は自分で書く。
 // 共有 http.Client を汚さないようコピーしてから transport を差し替える。
-withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.Option {
+withTransport := func(wrap func(http.RoundTripper) http.RoundTripper) client.HTTPOption {
     return func(c *http.Client) *http.Client {
         base := c.Transport
         if base == nil {
@@ -405,13 +407,14 @@ c.Post(ctx, op, vars, withTransport(func(base http.RoundTripper) http.RoundTripp
     return authTransport{base: base}
 }))
 
-// 独自の http.Client（タイムアウト等）をまるごと使いたい場合は、それを返す Option を書く
-c2 := client.NewClient(endpoint, func(*http.Client) *http.Client {
+// 独自の http.Client（タイムアウト等）をまるごと使いたい場合は、それを返す HTTPOption を書く。
+// Option は interface なので、関数リテラルは HTTPOption に変換して渡す
+c2 := client.NewClient(endpoint, client.HTTPOption(func(*http.Client) *http.Client {
     return &http.Client{Timeout: 10 * time.Second}
-})
+}))
 ```
 
-ヘッダーを付与する `Option` を返すヘルパー（`withHeader`）も、`withTransport` を使って自分で書けます。
+ヘッダーを付与する `HTTPOption` を返すヘルパー（`withHeader`）も、`withTransport` を使って自分で書けます。
 
 ```go
 // http.RoundTripper を関数リテラルで書くためのアダプタ
@@ -419,8 +422,8 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-// 任意の HTTP ヘッダーを付与する Option を返すヘルパー
-withHeader := func(headers http.Header) client.Option {
+// 任意の HTTP ヘッダーを付与する HTTPOption を返すヘルパー
+withHeader := func(headers http.Header) client.HTTPOption {
     return withTransport(func(base http.RoundTripper) http.RoundTripper {
         return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
             req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
@@ -514,11 +517,11 @@ v0 の `RequestInterceptor`（`func(ctx, req, gqlInfo, res, next) error`）の�
 - `ctx` / `req` — `req`（と `req.Context()`）をそのまま使う
 - `gqlInfo`（パース済みの Query / Variables / OperationName）— transport が見るのはシリアライズ後の JSON ボディ。必要であればボディを `{"query": ..., "variables": ..., "operationName": ...}` としてデコードして参照する
 - `res`（デコード済みレスポンス）— デコードは transport の後段で行われるため、型付きの `res` は transport からは見えない。レスポンスを加工したい場合はレスポンスボディの JSON を書き換えれば、その後のデコード結果に反映される
-- `ChainInterceptor` — `withTransport` で包んだ Option を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
+- `ChainInterceptor` — `withTransport` で包んだ HTTPOption を `NewClient` に複数渡すことで代替する。後に渡したものが外側（先に実行される側）になる
 
 なお、自分で `Accept-Encoding: gzip` を設定している場合、transport が見るレスポンスボディは圧縮されたままです（gqlgenc が展開するのは transport の後段）。設定していなければ Go の `http.Transport` が透過的に展開するため、そのまま JSON として読めます。
 
-テストでは in-memory transport を返す `Option`（上の `withTransport` 等）で差し替えます。
+テストでは in-memory transport を返す `HTTPOption`（上の `withTransport` 等）で差し替えます。
 
 #### interceptor を自作する
 
@@ -563,7 +566,7 @@ func parseGraphQLRequest(req *http.Request) (GraphQLRequest, error) {
 }
 
 // withInterceptors は interceptor を 1 つの transport につなぐ。先頭の interceptor が最初に（最も外側で）動く
-func withInterceptors(interceptors ...Interceptor) client.Option {
+func withInterceptors(interceptors ...Interceptor) client.HTTPOption {
     return withTransport(func(base http.RoundTripper) http.RoundTripper {
         return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
             req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
@@ -650,6 +653,24 @@ res, err := PostWithInterceptors(ctx, c, query.GetUserOp, query.GetUserVars{ID: 
 - ボディは `{"query": ..., "variables": ..., "operationName": ...}` を json/v2 でエンコードしたもの
 
 GET で実行する場合（`Get` メソッド）は [GraphQL-over-HTTP 仕様](https://graphql.github.io/graphql-over-http/draft/)に従い、`query` / `operationName` / `variables`（JSON 文字列）を URL のクエリ文字列にエンコードします。ボディは持たないため `Content-Type` は付けず、`graphql.Upload` を含む variables はエラーになります（`graphql.Omittable` に包んだ Upload も同じ）。CDN やプロキシでのキャッシュに有効ですが、大きなクエリ・変数は URL 長制限に注意してください。
+
+### variables のエンコード（MarshalOptions）
+
+variables は `encoding/json/v2` の既定でエンコードされるため、nil スライスは `[]`、nil マップは `{}` として送信されます（`encoding/json` を使っていた v0 は `null`）。`MarshalOptions` は、`Post`・`Get`・`Subscribe` のエンコードに `encoding/json/v2` のオプションを足します。レスポンスのデコードは変えません。
+
+```go
+// クライアントのすべての呼び出しで、nil スライスと nil マップを v0 と同じく null で送る
+nilAsNull := client.MarshalOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))
+c := client.NewClient(endpoint, nilAsNull)
+
+// 呼び出しに渡したオプションはクライアントのものに重ねて適用され、同じ種類のオプションは後のものが勝つ
+c.Post(ctx, op, vars, client.MarshalOptions(json.FormatNilSliceAsNull(false)))
+```
+
+- オプションは `graphql.Omittable` の中の値にも効きます
+- `json.WithMarshalers` で渡した marshaler は gqlgenc の marshaler とつながれ、`graphql.Upload` と `graphql.Omittable` は gqlgenc のものが優先されるため、ファイルアップロードはそのまま動きます
+- オプションはリクエスト全体（`query` / `variables` / `operationName`）に効きます。サーバが受け取る JSON が変わるので、`json.StringifyNumbers` のようなサーバが読めないオプションは渡さないでください
+- `encoding/json/v2` の struct tag の `format` オプション（`format:emitnull` など）は、標準ライブラリでは使えません（「unsupported `format` tag option」でエンコードに失敗します）。`MarshalOptions` を使わずに 1 つのフィールドだけ `null` で送るには、ポインタ型（nil の `*[]T`）を使ってください
 
 ### ファイルアップロード
 

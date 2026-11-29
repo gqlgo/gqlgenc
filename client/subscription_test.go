@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/99designs/gqlgen/graphql"
 
 	"github.com/Yamashou/gqlgenc/v3/internal/clientopt"
 )
@@ -23,6 +26,8 @@ type fakeGraphQLWSServer struct {
 	errorPayload         string
 	pingBeforeAck        bool
 	closeWithoutComplete bool
+	// subscribePayloads receives the payload of the subscribe message when it is not nil. Give it a buffer of 1.
+	subscribePayloads chan<- jsontext.Value
 }
 
 func (s fakeGraphQLWSServer) handler(t *testing.T) http.HandlerFunc {
@@ -69,6 +74,9 @@ func (s fakeGraphQLWSServer) handler(t *testing.T) http.HandlerFunc {
 			t.Errorf("expected subscribe, got %q (err: %v)", sub.Type, err)
 			return
 		}
+		if s.subscribePayloads != nil {
+			s.subscribePayloads <- sub.Payload
+		}
 
 		for _, payload := range s.nextPayloads {
 			msg := wsMessage{Type: wsNext, ID: sub.ID, Payload: jsontext.Value(payload)}
@@ -101,21 +109,31 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 	}
 
 	type vars struct {
-		N int `json:"n"`
+		N      int                         `json:"n"`
+		Tags   []string                    `json:"tags"`
+		Labels graphql.Omittable[[]string] `json:"labels,omitzero"`
 	}
 
 	type fields struct {
 		server fakeGraphQLWSServer
 	}
 
+	type args struct {
+		vars    vars
+		options []Option
+	}
+
 	type want struct {
 		values  []int
 		wantErr bool
+		// subscribePayload is the payload of the subscribe message. It is checked when not empty.
+		subscribePayload string
 	}
 
 	tests := []struct {
 		name   string
 		fields fields
+		args   args
 		want   want
 	}{
 		{
@@ -176,6 +194,39 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 				values: []int{1},
 			},
 		},
+		{
+			// Without MarshalOptions a nil slice is [], inside an Omittable too, the same as Post
+			name: "sends nil slices as [] in the subscribe message by default",
+			fields: fields{
+				server: fakeGraphQLWSServer{
+					nextPayloads: []string{`{"data":{"value":1}}`},
+				},
+			},
+			args: args{
+				vars: vars{N: 1, Labels: graphql.OmittableOf([]string(nil))},
+			},
+			want: want{
+				values:           []int{1},
+				subscribePayload: `{"query":"subscription Sub { value }","variables":{"n":1,"tags":[],"labels":[]},"operationName":"Sub"}`,
+			},
+		},
+		{
+			// MarshalOptions passed to Subscribe change how the variables in the subscribe message are encoded
+			name: "sends nil slices as null in the subscribe message with MarshalOptions",
+			fields: fields{
+				server: fakeGraphQLWSServer{
+					nextPayloads: []string{`{"data":{"value":1}}`},
+				},
+			},
+			args: args{
+				vars:    vars{N: 1, Labels: graphql.OmittableOf([]string(nil))},
+				options: []Option{MarshalOptions(json.FormatNilSliceAsNull(true))},
+			},
+			want: want{
+				values:           []int{1},
+				subscribePayload: `{"query":"subscription Sub { value }","variables":{"n":1,"tags":null,"labels":null},"operationName":"Sub"}`,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -183,18 +234,21 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
-				httpServer := httptest.NewTestServer(t, tt.fields.server.handler(t))
+				subscribePayloads := make(chan jsontext.Value, 1)
+				server := tt.fields.server
+				server.subscribePayloads = subscribePayloads
+				httpServer := httptest.NewTestServer(t, server.handler(t))
 				// Client() starts the in-memory server and sets httpServer.URL, so call it before reading the URL
 				httpClient := httpServer.Client()
 
-				c := NewSubscriptionClient(httpServer.URL, clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return httpClient.Transport }))
+				c := NewSubscriptionClient(httpServer.URL, HTTPOption(clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return httpClient.Transport })))
 
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 
 				var values []int
 				var gotErr bool
-				for res, err := range c.Subscribe(ctx, Operation[Subscription, vars, result]{Name: "Sub", Document: "subscription Sub { value }"}, vars{N: 1}) {
+				for res, err := range c.Subscribe(ctx, Operation[Subscription, vars, result]{Name: "Sub", Document: "subscription Sub { value }"}, tt.args.vars, tt.args.options...) {
 					if err != nil {
 						gotErr = true
 						break
@@ -207,6 +261,17 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 				}
 				if gotErr != tt.want.wantErr {
 					t.Errorf("gotErr = %v, want %v", gotErr, tt.want.wantErr)
+				}
+				if tt.want.subscribePayload != "" {
+					// The server sends the payload before its next messages, so it is in the channel by now
+					select {
+					case got := <-subscribePayloads:
+						if diff := cmp.Diff(tt.want.subscribePayload, string(got)); diff != "" {
+							t.Errorf("subscribe payload diff(-want +got): %s", diff)
+						}
+					default:
+						t.Error("the server received no subscribe message")
+					}
 				}
 			})
 		})

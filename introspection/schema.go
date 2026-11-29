@@ -224,9 +224,9 @@ func introspectionOperation(capabilities Capabilities) client.Operation[client.Q
 func LoadRemoteSchema(ctx context.Context, endpoint string, header http.Header) (*ast.Schema, error) {
 	var options []client.Option
 	if len(header) > 0 {
-		options = append(options, clientopt.WithRoundTripper(func(base http.RoundTripper) http.RoundTripper {
+		options = append(options, client.HTTPOption(clientopt.WithRoundTripper(func(base http.RoundTripper) http.RoundTripper {
 			return &headerTransport{base: base, header: header}
-		}))
+		})))
 	}
 
 	gqlClient := client.NewClient(endpoint, options...)

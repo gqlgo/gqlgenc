@@ -41,7 +41,7 @@ type Operation[Kind, Vars, Res any] struct {
 func (c *Client) Post[Kind httpKind, Vars, Res any](ctx context.Context, op Operation[Kind, Vars, Res], vars Vars, options ...Option) (*Res, error) {
 	cc := c.withOptions(options...)
 
-	req, err := newPostRequest(ctx, cc.endpoint, op, vars)
+	req, err := newPostRequest(ctx, cc.endpoint, op, vars, cc.settings.marshalOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create post request: %w", err)
 	}
@@ -61,7 +61,7 @@ func (c *Client) Post[Kind httpKind, Vars, Res any](ctx context.Context, op Oper
 func (c *Client) Get[Vars, Res any](ctx context.Context, op Operation[Query, Vars, Res], vars Vars, options ...Option) (*Res, error) {
 	cc := c.withOptions(options...)
 
-	req, err := newGetRequest(ctx, cc.endpoint, op, vars)
+	req, err := newGetRequest(ctx, cc.endpoint, op, vars, cc.settings.marshalOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create get request: %w", err)
 	}

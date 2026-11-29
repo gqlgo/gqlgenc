@@ -745,3 +745,85 @@ func TestTruncateForMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestSettings_with(t *testing.T) {
+	t.Parallel()
+
+	// Distinct json/v2 options, so that the order of the options can be checked
+	optA, optB, optC := json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true), json.OmitZeroStructFields(true)
+	optD, optE := json.Deterministic(true), json.StringifyNumbers(true)
+
+	type fields struct {
+		clientOptions []Option
+	}
+
+	type args struct {
+		// calls are the options of each call, applied one after another to the same client settings
+		calls [][]Option
+	}
+
+	type want struct {
+		calls  [][]json.Options
+		client []json.Options
+	}
+
+	tests := []struct {
+		name   string
+		fields fields
+		args   args
+		want   want
+	}{
+		{
+			// Three appends leave spare capacity in the client's slice (cap 4, len 3). A call must not write into
+			// it, or one call's option would show up in another call
+			name: "a call adds its MarshalOptions after the client's without changing the client's or another call's",
+			fields: fields{
+				clientOptions: []Option{MarshalOptions(optA), MarshalOptions(optB), MarshalOptions(optC)},
+			},
+			args: args{
+				calls: [][]Option{{MarshalOptions(optD)}, {MarshalOptions(optE)}},
+			},
+			want: want{
+				calls:  [][]json.Options{{optA, optB, optC, optD}, {optA, optB, optC, optE}},
+				client: []json.Options{optA, optB, optC},
+			},
+		},
+		{
+			// A call without options keeps the client's MarshalOptions
+			name: "a call without options keeps the client's MarshalOptions",
+			fields: fields{
+				clientOptions: []Option{MarshalOptions(optA, optB)},
+			},
+			args: args{
+				calls: [][]Option{nil},
+			},
+			want: want{
+				calls:  [][]json.Options{{optA, optB}},
+				client: []json.Options{optA, optB},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := newSettings(tt.fields.clientOptions)
+
+			calls := make([]settings, 0, len(tt.args.calls))
+			for _, options := range tt.args.calls {
+				calls = append(calls, client.with(options))
+			}
+
+			got := make([][]json.Options, 0, len(calls))
+			for _, call := range calls {
+				got = append(got, call.marshalOptions)
+			}
+			if diff := cmp.Diff(tt.want.calls, got); diff != "" {
+				t.Errorf("calls diff(-want +got): %s", diff)
+			}
+			if diff := cmp.Diff(tt.want.client, client.marshalOptions); diff != "" {
+				t.Errorf("client diff(-want +got): %s", diff)
+			}
+		})
+	}
+}
