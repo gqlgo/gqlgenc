@@ -6,10 +6,14 @@ import (
 	"os"
 	"path/filepath"
 
+	gqlgenconfig "github.com/99designs/gqlgen/codegen/config"
+
 	"github.com/Yamashou/gqlgenc/v3/config"
 	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 	"github.com/Yamashou/gqlgenc/v3/plugins"
 	"github.com/Yamashou/gqlgenc/v3/queryparser"
+
+	"github.com/vektah/gqlparser/v2/ast"
 )
 
 var configFilenames = []string{".gqlgenc.yml", "gqlgenc.yml", ".gqlgenc.yaml", "gqlgenc.yaml"}
@@ -95,37 +99,20 @@ func generate(ctx context.Context, configFile string, cache *packageCache) error
 	return nil
 }
 
-// generateOutputs loads the schema and queries, generates code, and adopts the generated result.
+// generateOutputs loads the schema and queries, binds Go types, generates code, and adopts the generated result.
 //
 // Precondition: backups are the backups returned by backupOutputs(cfg, cache), and no previous outputs remain
 // in the output locations.
 // Postcondition: on success, all backups are committed. On failure, uncommitted backups remain and the caller
 // can restore the previous outputs with restoreOutputBackups.
 func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCache, backups []*outputBackup) error {
-	endLoadSchema := perf.Region(ctx, "loadSchema")
-	schema, err := loadSchema(ctx, cfg)
-	endLoadSchema()
+	gqlgenCfg, queryDocument, operationQueryDocuments, err := loadInputsAndBindTypes(ctx, cfg, cache)
 	if err != nil {
-		return fmt.Errorf("failed to load schema: %w", err)
-	}
-
-	// Binding failures (schema validation, loading the packages of bound types) are also reported as schema load failures.
-	endBindTypes := perf.Region(ctx, "bindTypes")
-	gqlgenCfg, err := bindTypes(ctx, cfg, schema, cache)
-	endBindTypes()
-	if err != nil {
-		return fmt.Errorf("failed to load schema: %w", err)
-	}
-
-	endLoadQuery := perf.Region(ctx, "queryparser.Load")
-	queryDocument, operationQueryDocuments, err := queryparser.Load(schema, cfg.Query)
-	endLoadQuery()
-	if err != nil {
-		return fmt.Errorf("failed to load query: %w", err)
+		return err
 	}
 
 	endGenerateCode := perf.Region(ctx, "GenerateCode")
-	err = plugins.GenerateCode(ctx, cfg, gqlgenCfg, cache.binder, queryDocument, operationQueryDocuments)
+	prevalidated, err := plugins.GenerateCode(ctx, cfg, gqlgenCfg, cache.binder, queryDocument, operationQueryDocuments)
 	endGenerateCode()
 	if err != nil {
 		return fmt.Errorf("failed to generate code: %w", err)
@@ -139,7 +126,7 @@ func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCach
 	}
 
 	// Do not adopt code that cannot be read as output (restore the previous outputs).
-	if err := validateOutputs(cfg, cache); err != nil {
+	if err := validateUncheckedOutputs(cfg, cache, prevalidated); err != nil {
 		return err
 	}
 
@@ -148,6 +135,67 @@ func generateOutputs(ctx context.Context, cfg *config.Config, cache *packageCach
 	}
 
 	return nil
+}
+
+// loadInputsAndBindTypes loads the schema, parses/validates queries, and binds Go packages concurrently where independent,
+// while preserving the deterministic error reporting order: schema load -> type binding -> query load.
+func loadInputsAndBindTypes(
+	ctx context.Context,
+	cfg *config.Config,
+	cache *packageCache,
+) (*gqlgenconfig.Config, *ast.QueryDocument, []*ast.QueryDocument, error) {
+	type parsedQueryResult struct {
+		doc *ast.QueryDocument
+		err error
+	}
+	parsedQueryCh := make(chan parsedQueryResult, 1)
+	go func() {
+		defer perf.Region(ctx, "queryparser.ParseFiles")()
+		doc, pErr := queryparser.ParseQueryFiles(cfg.Query)
+		parsedQueryCh <- parsedQueryResult{doc: doc, err: pErr}
+	}()
+
+	endLoadSchema := perf.Region(ctx, "loadSchema")
+	schema, schemaErr := loadSchema(ctx, cfg)
+	endLoadSchema()
+
+	pq := <-parsedQueryCh
+	if schemaErr != nil {
+		return nil, nil, nil, fmt.Errorf("failed to load schema: %w", schemaErr)
+	}
+
+	// Overlap query validation with bindTypes' external go list subprocess wait.
+	type validatedQueryResult struct {
+		opDocs []*ast.QueryDocument
+		err    error
+	}
+	validatedCh := make(chan validatedQueryResult, 1)
+	if pq.err == nil {
+		go func() {
+			defer perf.Region(ctx, "queryparser.Load")()
+			opDocs, vErr := queryparser.ValidateQueryDocument(schema, pq.doc)
+			if vErr != nil {
+				vErr = fmt.Errorf("build query document failed: %w", vErr)
+			}
+			validatedCh <- validatedQueryResult{opDocs: opDocs, err: vErr}
+		}()
+	} else {
+		validatedCh <- validatedQueryResult{opDocs: nil, err: pq.err}
+	}
+
+	endBindTypes := perf.Region(ctx, "bindTypes")
+	gqlgenCfg, bindErr := bindTypes(ctx, cfg, schema, cache)
+	endBindTypes()
+
+	vq := <-validatedCh
+	if bindErr != nil {
+		return nil, nil, nil, fmt.Errorf("failed to load schema: %w", bindErr)
+	}
+	if vq.err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to load query: %w", vq.err)
+	}
+
+	return gqlgenCfg, pq.doc, vq.opDocs, nil
 }
 
 // outputConfigs returns the output locations of the configured outputs (model, query, client). Outputs that are

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/tools/go/packages"
+
 	gqlgenconfig "github.com/99designs/gqlgen/codegen/config"
 	"github.com/99designs/gqlgen/plugin/federation"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 	"github.com/Yamashou/gqlgenc/v3/internal/typebind"
 	"github.com/Yamashou/gqlgenc/v3/introspection"
+	"github.com/Yamashou/gqlgenc/v3/queryparser"
 
 	"github.com/vektah/gqlparser/v2"
 	"github.com/vektah/gqlparser/v2/ast"
@@ -42,7 +45,7 @@ func newPackageCache() *packageCache {
 // evict removes the package of the output location output from both caches so that the next load rereads it
 // from the current files.
 func (c *packageCache) evict(output *config.PackageConfig) {
-	if c.gqlgen != nil {
+	if c.gqlgen != nil && c.gqlgen.Packages != nil {
 		c.gqlgen.Packages.Evict(output.ImportPath)
 	}
 
@@ -61,6 +64,8 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 		if err != nil {
 			return nil, fmt.Errorf("introspect schema failed: %w", err)
 		}
+		sortSchemaImplements(schema)
+		queryparser.PrepareSchema(schema)
 
 		return schema, nil
 	}
@@ -89,7 +94,6 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 	// Do not use gqlgen's LoadSchema. It unconditionally rebuilds the Packages cache and immediately runs go list
 	// for preloading, so the cache reused across configurations would be thrown away for each configuration.
 	// The essential work is only gqlparser.LoadSchema and filling in the Query type, so do it directly here.
-	// Validation is done by Init() in bindTypes.
 	schema, err := gqlparser.LoadSchema(sources...)
 	if err != nil {
 		return nil, fmt.Errorf("load local schema failed: %w", err)
@@ -98,8 +102,22 @@ func loadSchema(ctx context.Context, cfg *config.Config) (*ast.Schema, error) {
 		schema.Query = &ast.Definition{Kind: ast.Object, Name: "Query"}
 		schema.Types["Query"] = schema.Query
 	}
+	sortSchemaImplements(schema)
+	queryparser.PrepareSchema(schema)
 
 	return schema, nil
+}
+
+func sortSchemaImplements(schema *ast.Schema) {
+	for _, implements := range schema.Implements {
+		if !slices.IsSortedFunc(implements, compareDefinitionsByName) {
+			slices.SortFunc(implements, compareDefinitionsByName)
+		}
+	}
+}
+
+func compareDefinitionsByName(a, b *ast.Definition) int {
+	return strings.Compare(a.Name, b.Name)
 }
 
 // schemaFileSources reads the schema files and turns them into gqlparser sources.
@@ -120,22 +138,8 @@ func schemaFileSources(schemaFilenames []string) ([]*ast.Source, error) {
 	return sources, nil
 }
 
-// bindTypes binds the schema types to Go types. It builds a gqlgen configuration, runs Init(), and binds types
-// with the same names from the packages in bind.type.packages. The returned gqlgen configuration holds the binding
-// results (Models), the schema (Schema), and the package cache (Packages), and is used by code generation.
-//
-// The gqlgen configuration is not exposed to users; the values v3 always uses are fixed here.
-//
-// Precondition: the caller has moved the previous generated code (the model / query / client output files) out of
-// the output locations. If it remains, Init() and autobind pick up the previous generated types as bound types.
-// Postcondition: even on error, cache.gqlgen becomes this run's gqlgen configuration.
-func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gqlgenconfig.Config, error) {
-	// Turn the configured bindings (bind.type.named) into gqlgen's binding table. Init() and autobind add bindings to this table.
-	models := make(gqlgenconfig.TypeMap, len(cfg.Models))
-	for typeName, goType := range cfg.Models {
-		models.Add(typeName, goType)
-	}
-
+// newGQLGenConfig constructs the internal gqlgen configuration for cfg and schema.
+func newGQLGenConfig(cfg *config.Config, schema *ast.Schema, models gqlgenconfig.TypeMap) *gqlgenconfig.Config {
 	// Output location for exec / resolver / federation, which gqlgen requires but client generation does not use.
 	// gqlgen's Init() requires outputs in the same directory as the model to have the same package name. When
 	// Package is empty, gqlgen derives it from the directory at Init() time, while cfg.ModelGen.Package was decided
@@ -152,7 +156,7 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		}
 	}
 
-	gqlgenCfg := &gqlgenconfig.Config{
+	return &gqlgenconfig.Config{
 		Schema: schema,
 		Model:  gqlgenconfig.PackageConfig{Filename: cfg.ModelGen.Filename, Package: cfg.ModelGen.Package},
 		Models: models,
@@ -163,49 +167,88 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		NullableInputOmittable:      true,
 		EnableModelJsonOmitzeroTag:  new(true),
 		EnableModelJsonOmitemptyTag: new(false),
-		Directives:                  make(map[string]gqlgenconfig.DirectiveConfig),
-		Exec:                        gqlgenconfig.ExecConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
-		Resolver:                    gqlgenconfig.ResolverConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
-		Federation:                  unusedGen,
+		// Skip golang.org/x/tools/imports.Process (which spawns go env and reparses the entire file);
+		// plugins/modelgen groups standard vs external imports on the import block directly.
+		SkipImportGrouping: new(true),
+		UseBufferPooling:   new(true),
+		Directives:         make(map[string]gqlgenconfig.DirectiveConfig),
+		Exec:               gqlgenconfig.ExecConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
+		Resolver:           gqlgenconfig.ResolverConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
+		Federation:         unusedGen,
 	}
-	// Init() creates Packages only when it is nil, so passing the previous configuration's cache needs only one
-	// go list and type check. templates.Render evicts packages rewritten by generation, so reusing it is safe.
-	if cache.gqlgen != nil {
+}
+
+// bindTypes binds the schema types to Go types. It builds a gqlgen configuration, runs Init() when model generation
+// is enabled (otherwise populating schema bindings directly in memory), and binds types with the same names from the
+// packages in bind.type.packages. The returned gqlgen configuration holds the binding results (Models), the schema
+// (Schema), and the package cache (Packages), and is used by code generation.
+//
+// The gqlgen configuration is not exposed to users; the values v3 always uses are fixed here.
+//
+// Precondition: the caller has moved the previous generated code (the model / query / client output files) out of
+// the output locations. If it remains, Init() and autobind pick up the previous generated types as bound types.
+// Postcondition: even on error, cache.gqlgen becomes this run's gqlgen configuration.
+func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cache *packageCache) (*gqlgenconfig.Config, error) {
+	// Turn the configured bindings (bind.type.named) into gqlgen's binding table. Init() and autobind add bindings to this table.
+	models := make(gqlgenconfig.TypeMap, len(cfg.Models))
+	for typeName, goType := range cfg.Models {
+		models.Add(typeName, goType)
+	}
+
+	gqlgenCfg := newGQLGenConfig(cfg, schema, models)
+	if cache.gqlgen != nil && cache.gqlgen.Packages != nil {
 		gqlgenCfg.Packages = cache.gqlgen.Packages
 	}
 
-	// autobind is done not with gqlgen (a heavy load with source type checking) but with the binder, which reads
-	// only export data. Type resolution in codegen also uses this binder.
-	//
-	// Loading the bound packages and gqlgen's Init() are both dominated by waiting on go list subprocesses and are
-	// independent of each other (the binder touches only its own maps, Init only gqlgen's Packages), so they run
-	// concurrently. Setting the fallback and Autobind happen after both finish.
-	loadErrCh := make(chan error, 1)
-	go func() {
-		defer perf.Region(ctx, "bindTypes/binder.Load")()
-		loadErrCh <- cache.binder.Load(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)...)
-	}()
+	if cfg.ModelGen.IsDefined() {
+		loadErrCh := make(chan error, 1)
+		go func() {
+			defer perf.Region(ctx, "bindTypes/binder.Load")()
+			loadErrCh <- cache.binder.Load(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)...)
+		}()
 
-	endInit := perf.Region(ctx, "bindTypes/gqlgen.Init")
-	initErr := gqlgenCfg.Init()
-	endInit()
-	cache.gqlgen = gqlgenCfg
+		endInit := perf.Region(ctx, "bindTypes/gqlgen.Init")
+		initErr := gqlgenCfg.Init()
+		endInit()
+		cache.gqlgen = gqlgenCfg
 
-	if err := <-loadErrCh; err != nil {
-		return nil, fmt.Errorf("load bound packages failed: %w", err)
+		if err := <-loadErrCh; err != nil {
+			return nil, fmt.Errorf("load bound packages failed: %w", err)
+		}
+		if initErr != nil {
+			return nil, fmt.Errorf("generating core failed: %w", initErr)
+		}
+
+		// Reuse the packages gqlgen loaded in Init (graphql / introspection / the bound types of bind.type.named) as
+		// the fallback, except for the model output package itself (whose generated types are registered in memory).
+		modelImportPath := cfg.ModelGen.ImportPath
+		cache.binder.SetFallback(func(importPath string) *packages.Package {
+			if importPath == modelImportPath {
+				return nil
+			}
+			return gqlgenCfg.Packages.LoadWithTypes(importPath)
+		})
+	} else {
+		endBinderLoad := perf.Region(ctx, "bindTypes/binder.Load")
+		loadErr := cache.binder.Load(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)...)
+		endBinderLoad()
+
+		initErr := initSchemaModelsWithoutModelGen(schema, gqlgenCfg)
+		cache.gqlgen = gqlgenCfg
+
+		if loadErr != nil {
+			return nil, fmt.Errorf("load bound packages failed: %w", loadErr)
+		}
+		if initErr != nil {
+			return nil, fmt.Errorf("generating core failed: %w", initErr)
+		}
 	}
-	if initErr != nil {
-		return nil, fmt.Errorf("generating core failed: %w", initErr)
-	}
+
 	// A nonexistent package is loaded as an empty package, and looking up bindings in it silently finds nothing.
 	// bind.fragment.packages is consulted only when binding fragments, so check them all here.
 	if err := cache.binder.RequireModules(slices.Concat(cfg.TypeAutobind, cfg.FragmentAutobind)); err != nil {
 		return nil, fmt.Errorf("bound packages: %w", err)
 	}
-
-	// Reuse the packages gqlgen loaded in Init (graphql / introspection / the bound types of bind.type.named) as the
-	// fallback, so they are not loaded twice.
-	cache.binder.SetFallback(gqlgenCfg.Packages.LoadWithTypes)
 
 	endAutobind := perf.Region(ctx, "bindTypes/autobind")
 	err := autobind(cache.binder, schema, gqlgenCfg.Models, cfg.Models, cfg.TypeAutobind)
@@ -219,14 +262,165 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		bindDefaultScalars(schema, gqlgenCfg.Models)
 	}
 
-	// sort Implements to ensure a deterministic output
-	for _, implements := range schema.Implements {
-		slices.SortFunc(implements, func(a, b *ast.Definition) int {
-			return strings.Compare(a.Name, b.Name)
-		})
-	}
+	sortSchemaImplements(schema)
 
 	return gqlgenCfg, nil
+}
+
+// initSchemaModelsWithoutModelGen performs the schema-directive (@goModel, @goEnum) and built-in scalar registration
+// of gqlgen's Config.Init() in memory when modelgen is disabled, avoiding gqlgen's two go list subprocesses.
+func initSchemaModelsWithoutModelGen(schema *ast.Schema, gqlgenCfg *gqlgenconfig.Config) error {
+	for _, d := range []string{
+		gqlgenconfig.DirGoModel,
+		gqlgenconfig.DirGoExtraField,
+		gqlgenconfig.DirGoField,
+		gqlgenconfig.DirGoTag,
+		gqlgenconfig.DirGoEnum,
+		gqlgenconfig.DirInlineArguments,
+	} {
+		gqlgenCfg.Directives[d] = gqlgenconfig.DirectiveConfig{SkipRuntime: true}
+	}
+
+	for _, schemaType := range schema.Types {
+		if gqlgenCfg.IsRoot(schemaType) {
+			continue
+		}
+		injectGoModelDirective(schemaType, gqlgenCfg.Models)
+		injectGoEnumDirectives(schemaType, gqlgenCfg.Models)
+	}
+
+	injectBuiltinModels(schema, gqlgenCfg.Models)
+
+	if err := gqlgenCfg.Models.Check(); err != nil {
+		return fmt.Errorf("config.models: %w", err)
+	}
+
+	return nil
+}
+
+func injectGoModelDirective(schemaType *ast.Definition, models gqlgenconfig.TypeMap) {
+	bd := schemaType.Directives.ForName(gqlgenconfig.DirGoModel)
+	if bd == nil {
+		return
+	}
+
+	if ma := bd.Arguments.ForName(gqlgenconfig.DirArgModel); ma != nil {
+		if mv, err := ma.Value.Value(nil); err == nil {
+			if s, ok := mv.(string); ok {
+				models.Add(schemaType.Name, s)
+			}
+		}
+	}
+
+	if ma := bd.Arguments.ForName(gqlgenconfig.DirArgModels); ma != nil {
+		if mvs, err := ma.Value.Value(nil); err == nil {
+			if list, ok := mvs.([]any); ok {
+				for _, mv := range list {
+					if s, ok := mv.(string); ok {
+						models.Add(schemaType.Name, s)
+					}
+				}
+			}
+		}
+	}
+
+	if fg := bd.Arguments.ForName(gqlgenconfig.DirArgForceGenerate); fg != nil {
+		if mv, err := fg.Value.Value(nil); err == nil {
+			if b, ok := mv.(bool); ok {
+				models.ForceGenerate(schemaType.Name, b)
+			}
+		}
+	}
+}
+
+func injectGoEnumDirectives(schemaType *ast.Definition, models gqlgenconfig.TypeMap) {
+	if schemaType.Kind != ast.Enum || strings.HasPrefix(schemaType.Name, "__") {
+		return
+	}
+
+	var values map[string]gqlgenconfig.EnumValue
+	for _, value := range schemaType.EnumValues {
+		directive := value.Directives.ForName(gqlgenconfig.DirGoEnum)
+		if directive == nil {
+			continue
+		}
+		arg := directive.Arguments.ForName(gqlgenconfig.DirArgValue)
+		if arg == nil {
+			continue
+		}
+		v, err := arg.Value.Value(nil)
+		if err != nil {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		if values == nil {
+			values = make(map[string]gqlgenconfig.EnumValue)
+		}
+		values[value.Name] = gqlgenconfig.EnumValue{Value: s}
+	}
+
+	if len(values) > 0 {
+		entry := models[schemaType.Name]
+		entry.EnumValues = values
+		models[schemaType.Name] = entry
+	}
+}
+
+const graphqlStringModel = "github.com/99designs/gqlgen/graphql.String"
+
+func injectBuiltinModels(schema *ast.Schema, models gqlgenconfig.TypeMap) {
+	builtins := gqlgenconfig.TypeMap{
+		"__Directive":         {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.Directive"}},
+		"__DirectiveLocation": {Model: gqlgenconfig.StringList{graphqlStringModel}},
+		"__Type":              {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.Type"}},
+		"__TypeKind":          {Model: gqlgenconfig.StringList{graphqlStringModel}},
+		"__Field":             {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.Field"}},
+		"__EnumValue":         {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.EnumValue"}},
+		"__InputValue":        {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.InputValue"}},
+		"__Schema":            {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql/introspection.Schema"}},
+		"Float":               {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.FloatContext"}},
+		"String":              {Model: gqlgenconfig.StringList{graphqlStringModel}},
+		"Boolean":             {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.Boolean"}},
+		"Int": {
+			Model: gqlgenconfig.StringList{
+				"github.com/99designs/gqlgen/graphql.Int",
+				"github.com/99designs/gqlgen/graphql.Int32",
+				"github.com/99designs/gqlgen/graphql.Int64",
+			},
+		},
+		"ID": {
+			Model: gqlgenconfig.StringList{
+				"github.com/99designs/gqlgen/graphql.ID",
+				"github.com/99designs/gqlgen/graphql.IntID",
+			},
+		},
+	}
+	for typeName, entry := range builtins {
+		if !models.Exists(typeName) {
+			models[typeName] = entry
+		}
+	}
+
+	extraBuiltins := gqlgenconfig.TypeMap{
+		"Int64": {
+			Model: gqlgenconfig.StringList{
+				"github.com/99designs/gqlgen/graphql.Int",
+				"github.com/99designs/gqlgen/graphql.Int64",
+			},
+		},
+		"Time":   {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.Time"}},
+		"Map":    {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.Map"}},
+		"Upload": {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.Upload"}},
+		"Any":    {Model: gqlgenconfig.StringList{"github.com/99designs/gqlgen/graphql.Any"}},
+	}
+	for typeName, entry := range extraBuiltins {
+		if t, ok := schema.Types[typeName]; !models.Exists(typeName) && ok && t.Kind == ast.Scalar {
+			models[typeName] = entry
+		}
+	}
 }
 
 // autobind does what gqlgen's Config.autobind does, using the binder that reads only export data.
@@ -288,7 +482,7 @@ func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.T
 func bindDefaultScalars(schema *ast.Schema, models gqlgenconfig.TypeMap) {
 	for _, t := range schema.Types {
 		if t.Kind == ast.Scalar && !models.UserDefined(t.Name) {
-			models.Add(t.Name, "github.com/99designs/gqlgen/graphql.String")
+			models.Add(t.Name, graphqlStringModel)
 		}
 	}
 }

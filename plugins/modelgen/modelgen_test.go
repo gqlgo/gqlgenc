@@ -120,7 +120,8 @@ func TestSchemaForModels(t *testing.T) {
 	t.Parallel()
 
 	type args struct {
-		schema string
+		schema    string
+		usedTypes map[string]bool
 	}
 
 	type want struct {
@@ -173,6 +174,40 @@ type Query {
 			},
 		},
 		{
+			// When usedTypes is provided, unused Input and Enum types are excluded while scalars remain available
+			name: "narrows Input and Enum types to usedTypes when usedTypes is given",
+			args: args{
+				schema: `
+scalar Time
+
+enum UsedStatus {
+	ACTIVE
+}
+
+enum UnusedStatus {
+	ARCHIVED
+}
+
+input UsedFilter {
+	status: UsedStatus
+}
+
+input UnusedFilter {
+	status: UnusedStatus
+}
+
+type Query {
+	ping: String!
+}
+`,
+				usedTypes: map[string]bool{"UsedFilter": true, "UsedStatus": true},
+			},
+			want: want{
+				types:         []string{"Time", "UsedFilter", "UsedStatus"},
+				originalTypes: []string{"Query", "Time", "UnusedFilter", "UnusedStatus", "UsedFilter", "UsedStatus"},
+			},
+		},
+		{
 			// Boundary: no types to keep
 			name: "keeps none of the types written in the schema when there are no Input, Enum or scalar types",
 			args: args{
@@ -195,7 +230,12 @@ type Query {
 
 			schema := gqlparser.MustLoadSchema(&ast.Source{Input: tt.args.schema})
 
-			got := schemaForModels(schema)
+			var got *ast.Schema
+			if tt.args.usedTypes == nil {
+				got = schemaForModels(schema)
+			} else {
+				got = schemaForUsedModels(schema, tt.args.usedTypes)
+			}
 
 			if diff := cmp.Diff(tt.want.types, userDefinedTypeNames(got)); diff != "" {
 				t.Errorf("types diff(-want +got): %s", diff)

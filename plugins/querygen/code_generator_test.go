@@ -48,9 +48,9 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetUser_User struct {\n" +
-					"ID string `json:\"id\"`\n" +
-					"Name *string `json:\"name\"`\n" +
-					"Profile *GetUser_User_Profile `json:\"profile\"`\n" +
+					"\tID      string                `json:\"id\"`\n" +
+					"\tName    *string               `json:\"name\"`\n" +
+					"\tProfile *GetUser_User_Profile `json:\"profile\"`\n" +
 					"}\n",
 			},
 		},
@@ -68,7 +68,7 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetItem_Item struct {\n" +
-					"Values *[]*any `json:\"values\"`\n" +
+					"\tValues *[]*any `json:\"values\"`\n" +
 					"}\n",
 			},
 		},
@@ -87,33 +87,33 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetUser_User struct {\n" +
-					"UserFragment UserFragment `json:\"-\"`\n" +
-					"ID string `json:\"id\"`\n" +
-					"}\n" +
+					"\tUserFragment UserFragment `json:\"-\"`\n" +
+					"\tID           string       `json:\"id\"`\n" +
+					"}\n\n" +
 					"func (t *GetUser_User) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n" +
-					"data, err := dec.ReadValue()\n" +
-					"if err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"type plain GetUser_User\n" +
-					"if err := json.Unmarshal(data, (*plain)(t)); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"if err := json.Unmarshal(data, &t.UserFragment); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"return nil\n" +
+					"\tdata, err := dec.ReadValue()\n" +
+					"\tif err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\ttype plain GetUser_User\n" +
+					"\tif err := json.Unmarshal(data, (*plain)(t)); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\tif err := json.Unmarshal(data, &t.UserFragment); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\treturn nil\n" +
 					"}\n" +
 					"func (t *GetUser_User) MarshalJSONTo(enc *jsontext.Encoder) error {\n" +
-					"merged := map[string]jsontext.Value{}\n" +
-					"type plain GetUser_User\n" +
-					"if err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"if err := client.MergeJSONObject(merged, &t.UserFragment); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"return json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
+					"\tmerged := map[string]jsontext.Value{}\n" +
+					"\ttype plain GetUser_User\n" +
+					"\tif err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\tif err := client.MergeJSONObject(merged, &t.UserFragment); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\treturn json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
 					"}\n",
 			},
 		},
@@ -134,50 +134,50 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type Files_Files struct {\n" +
-					"HTTPError *Files_Files_HTTPError `json:\"-\"`\n" +
-					"Node *Files_Files_Node `json:\"-\"`\n" +
-					"Typename string `json:\"__typename\"`\n" +
-					"}\n" +
+					"\tHTTPError *Files_Files_HTTPError `json:\"-\"`\n" +
+					"\tNode      *Files_Files_Node      `json:\"-\"`\n" +
+					"\tTypename  string                 `json:\"__typename\"`\n" +
+					"}\n\n" +
 					"func (t *Files_Files) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n" +
-					"data, err := dec.ReadValue()\n" +
-					"if err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"type plain Files_Files\n" +
-					"if err := json.Unmarshal(data, (*plain)(t)); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"switch t.Typename {\n" +
-					"case \"HttpError\":\n" +
-					"t.HTTPError = &Files_Files_HTTPError{}\n" +
-					"if err := json.Unmarshal(data, t.HTTPError); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"case \"Document\", \"Image\":\n" +
-					"t.Node = &Files_Files_Node{}\n" +
-					"if err := json.Unmarshal(data, t.Node); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"}\n" +
-					"return nil\n" +
+					"\tdata, err := dec.ReadValue()\n" +
+					"\tif err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\ttype plain Files_Files\n" +
+					"\tif err := json.Unmarshal(data, (*plain)(t)); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\tswitch t.Typename {\n" +
+					"\tcase \"HttpError\":\n" +
+					"\t\tt.HTTPError = &Files_Files_HTTPError{}\n" +
+					"\t\tif err := json.Unmarshal(data, t.HTTPError); err != nil {\n" +
+					"\t\t\treturn err\n" +
+					"\t\t}\n" +
+					"\tcase \"Document\", \"Image\":\n" +
+					"\t\tt.Node = &Files_Files_Node{}\n" +
+					"\t\tif err := json.Unmarshal(data, t.Node); err != nil {\n" +
+					"\t\t\treturn err\n" +
+					"\t\t}\n" +
+					"\t}\n" +
+					"\treturn nil\n" +
 					"}\n" +
 					"func (t *Files_Files) MarshalJSONTo(enc *jsontext.Encoder) error {\n" +
-					"merged := map[string]jsontext.Value{}\n" +
-					"type plain Files_Files\n" +
-					"if err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"if t.HTTPError != nil {\n" +
-					"if err := client.MergeJSONObject(merged, t.HTTPError); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"}\n" +
-					"if t.Node != nil {\n" +
-					"if err := client.MergeJSONObject(merged, t.Node); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"}\n" +
-					"return json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
+					"\tmerged := map[string]jsontext.Value{}\n" +
+					"\ttype plain Files_Files\n" +
+					"\tif err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\tif t.HTTPError != nil {\n" +
+					"\t\tif err := client.MergeJSONObject(merged, t.HTTPError); err != nil {\n" +
+					"\t\t\treturn err\n" +
+					"\t\t}\n" +
+					"\t}\n" +
+					"\tif t.Node != nil {\n" +
+					"\t\tif err := client.MergeJSONObject(merged, t.Node); err != nil {\n" +
+					"\t\t\treturn err\n" +
+					"\t\t}\n" +
+					"\t}\n" +
+					"\treturn json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
 					"}\n",
 			},
 		},
@@ -195,24 +195,24 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type UserFragment struct {\n" +
-					"ProfileFragment ProfileFragment `json:\"-\"`\n" +
-					"}\n" +
+					"\tProfileFragment ProfileFragment `json:\"-\"`\n" +
+					"}\n\n" +
 					"func (t *UserFragment) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n" +
-					"data, err := dec.ReadValue()\n" +
-					"if err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"if err := json.Unmarshal(data, &t.ProfileFragment); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"return nil\n" +
+					"\tdata, err := dec.ReadValue()\n" +
+					"\tif err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\tif err := json.Unmarshal(data, &t.ProfileFragment); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\treturn nil\n" +
 					"}\n" +
 					"func (t *UserFragment) MarshalJSONTo(enc *jsontext.Encoder) error {\n" +
-					"merged := map[string]jsontext.Value{}\n" +
-					"if err := client.MergeJSONObject(merged, &t.ProfileFragment); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"return json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
+					"\tmerged := map[string]jsontext.Value{}\n" +
+					"\tif err := client.MergeJSONObject(merged, &t.ProfileFragment); err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\treturn json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
 					"}\n",
 			},
 		},
@@ -230,23 +230,23 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetNode_Node struct {\n" +
-					"Draft *GetNode_Node_Draft `json:\"-\"`\n" +
-					"}\n" +
+					"\tDraft *GetNode_Node_Draft `json:\"-\"`\n" +
+					"}\n\n" +
 					"func (t *GetNode_Node) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n" +
-					"data, err := dec.ReadValue()\n" +
-					"if err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"return nil\n" +
+					"\tdata, err := dec.ReadValue()\n" +
+					"\tif err != nil {\n" +
+					"\t\treturn err\n" +
+					"\t}\n" +
+					"\treturn nil\n" +
 					"}\n" +
 					"func (t *GetNode_Node) MarshalJSONTo(enc *jsontext.Encoder) error {\n" +
-					"merged := map[string]jsontext.Value{}\n" +
-					"if t.Draft != nil {\n" +
-					"if err := client.MergeJSONObject(merged, t.Draft); err != nil {\n" +
-					"return err\n" +
-					"}\n" +
-					"}\n" +
-					"return json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
+					"\tmerged := map[string]jsontext.Value{}\n" +
+					"\tif t.Draft != nil {\n" +
+					"\t\tif err := client.MergeJSONObject(merged, t.Draft); err != nil {\n" +
+					"\t\t\treturn err\n" +
+					"\t\t}\n" +
+					"\t}\n" +
+					"\treturn json.MarshalEncode(enc, merged, json.Deterministic(true))\n" +
 					"}\n",
 			},
 		},
@@ -265,9 +265,9 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetUser_User struct {\n" +
-					"ID UserID `json:\"id\"`\n" +
-					"Name *string `json:\"name\"`\n" +
-					"}\n" +
+					"\tID   UserID  `json:\"id\"`\n" +
+					"\tName *string `json:\"name\"`\n" +
+					"}\n\n" +
 					"func (t *GetUser_User) GetID() UserID {\n" +
 					"\tif t == nil {\n" +
 					"\t\tt = &GetUser_User{}\n" +
@@ -297,8 +297,8 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetUser_User struct {\n" +
-					"Address GetUser_User_Address `json:\"address\"`\n" +
-					"}\n" +
+					"\tAddress GetUser_User_Address `json:\"address\"`\n" +
+					"}\n\n" +
 					"func (t *GetUser_User) GetAddress() *GetUser_User_Address {\n" +
 					"\tif t == nil {\n" +
 					"\t\tt = &GetUser_User{}\n" +

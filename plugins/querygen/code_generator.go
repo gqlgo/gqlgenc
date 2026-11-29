@@ -1,40 +1,96 @@
 package querygen
 
 import (
-	"fmt"
+	"bytes"
 	"go/token"
 	"go/types"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Yamashou/gqlgenc/v3/codegen"
 	"github.com/Yamashou/gqlgenc/v3/internal/gosrc"
 )
 
-// genCode returns the code of one response type. After the type declaration, it writes UnmarshalJSONFrom and
-// MarshalJSONTo for types with fragments, and a getter for each field if generateGetters is true.
-// The packages of field types are added to imports and written qualified with that import's name.
-// Formatting is left to gofmt at write time, so no indentation is done here.
-func genCode(responseType *codegen.ResponseType, generateGetters bool, imports *gosrc.Imports) string {
-	var buf strings.Builder
+type preparedField struct {
+	field     *codegen.Field
+	goName    string
+	typeStr   string
+	nameRunes int
+	typeRunes int
+}
 
-	writeTypeDecl(&buf, responseType, imports)
+const spacesPadding = "                                                                "
 
-	// Fragment fields do not correspond to JSON members, so the default decoding leaves them empty.
-	// MarshalJSONTo is generated as a pair so that a round trip back to JSON does not drop fragment fields.
-	if hasFragment(responseType) {
-		writeUnmarshalMethod(&buf, responseType, imports)
-		writeMarshalMethod(&buf, responseType)
+func writeSpaces(buf *bytes.Buffer, n int) {
+	for n > len(spacesPadding) {
+		buf.WriteString(spacesPadding)
+		n -= len(spacesPadding)
 	}
+	if n > 0 {
+		buf.WriteString(spacesPadding[:n])
+	}
+}
 
-	if generateGetters {
-		for _, field := range responseType.Fields {
-			writeGetter(&buf, responseType.Name, field, imports)
+func displayRunes(s string) int {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return utf8.RuneCountInString(s)
 		}
 	}
 
+	return len(s)
+}
+
+// genCode returns the gofmt-formatted code of one response type. After the type declaration, it writes
+// UnmarshalJSONFrom and MarshalJSONTo for types with fragments, and a getter for each field if generateGetters is true.
+// The packages of field types are added to imports and written qualified with that import's name.
+func genCode(responseType *codegen.ResponseType, generateGetters bool, imports *gosrc.Imports) string {
+	var buf bytes.Buffer
+	_ = writeResponseType(&buf, responseType, generateGetters, imports)
+
 	return buf.String()
+}
+
+// writeBody writes all response types and operation Document constants into buf in gofmt format.
+// It returns true when every emitted identifier, type expression, and raw string literal is syntactically valid
+// single-line Go, allowing the caller to write the file without running go/format.Source.
+func writeBody(
+	buf *bytes.Buffer,
+	responseTypes []*codegen.ResponseType,
+	operations []*codegen.Operation,
+	generateGetters bool,
+	imports *gosrc.Imports,
+) bool {
+	valid := true
+
+	for i, responseType := range responseTypes {
+		if i > 0 {
+			buf.WriteByte('\n')
+		}
+		if !writeResponseType(buf, responseType, generateGetters, imports) {
+			valid = false
+		}
+	}
+
+	for i, op := range operations {
+		if i == 0 && len(responseTypes) > 0 {
+			buf.WriteByte('\n')
+		}
+		goOpName := gosrc.ToGo(op.Name)
+		docConstName := goOpName + "Document"
+		if !gosrc.IsValidIdent(docConstName) || strings.ContainsRune(op.Document, '`') {
+			valid = false
+		}
+		buf.WriteString("const ")
+		buf.WriteString(docConstName)
+		buf.WriteString(" = `")
+		buf.WriteString(op.Document)
+		buf.WriteString("`\n")
+	}
+
+	return valid
 }
 
 // hasFragment reports whether the type has fragment spread or inline fragment fields.
@@ -42,39 +98,134 @@ func hasFragment(responseType *codegen.ResponseType) bool {
 	return slices.ContainsFunc(responseType.Fields, (*codegen.Field).IsFragment)
 }
 
-// hasDecodableField reports whether the type has fields that the default decoding fills (fields that are not
-// fragments). json/v2 rejects structs with no fields that can be JSON, so types without them skip the default
-// decoding. A field aliased _ also has the Go name _ and cannot be JSON, so it is not counted.
-func hasDecodableField(responseType *codegen.ResponseType) bool {
-	return slices.ContainsFunc(responseType.Fields, func(field *codegen.Field) bool {
-		return !field.IsFragment() && token.IsExported(field.GoName())
-	})
-}
+// writeResponseType appends one gofmt-formatted response type (and its methods, if any) to buf.
+// It returns false if any identifier, type string, or struct tag requires fallback validation.
+func writeResponseType(
+	buf *bytes.Buffer,
+	responseType *codegen.ResponseType,
+	generateGetters bool,
+	imports *gosrc.Imports,
+) bool {
+	valid := gosrc.IsValidIdent(responseType.Name)
 
-// fieldsOfKind returns the type's fields of kind kind, in field order.
-func fieldsOfKind(responseType *codegen.ResponseType, kind codegen.TypeKind) []*codegen.Field {
-	var fields []*codegen.Field
+	var stackFields [16]preparedField
+	var prepared []preparedField
+	if len(responseType.Fields) <= len(stackFields) {
+		prepared = stackFields[:0]
+	} else {
+		prepared = make([]preparedField, 0, len(responseType.Fields))
+	}
+
+	maxNameRunes := 0
+	maxTypeRunes := 0
+	hasFrag := false
+	hasDecodable := false
+	hasInline := false
+
 	for _, field := range responseType.Fields {
-		if field.TypeKind == kind {
-			fields = append(fields, field)
+		goName := field.GoName()
+		if goName != "_" && !gosrc.IsValidIdent(goName) {
+			valid = false
+		}
+		typeStr := imports.TypeString(field.Type)
+		if !gosrc.IsSimpleValidTypeExpr(typeStr) {
+			valid = false
+		}
+
+		nameRunes := displayRunes(goName)
+		typeRunes := displayRunes(typeStr)
+		if nameRunes > maxNameRunes {
+			maxNameRunes = nameRunes
+		}
+		if typeRunes > maxTypeRunes {
+			maxTypeRunes = typeRunes
+		}
+
+		switch field.TypeKind {
+		case codegen.FragmentSpread:
+			hasFrag = true
+			if !gosrc.IsValidIdent(goName) {
+				valid = false
+			}
+		case codegen.InlineFragment:
+			hasFrag = true
+			hasInline = true
+			if !gosrc.IsValidIdent(goName) || !strings.HasPrefix(typeStr, "*") {
+				valid = false
+			}
+		case codegen.Scalar, codegen.Object:
+			if token.IsExported(goName) {
+				hasDecodable = true
+			}
+		}
+
+		prepared = append(prepared, preparedField{
+			field:     field,
+			goName:    goName,
+			typeStr:   typeStr,
+			nameRunes: nameRunes,
+			typeRunes: typeRunes,
+		})
+	}
+
+	if !writeTypeDecl(buf, responseType.Name, prepared, maxNameRunes, maxTypeRunes) {
+		valid = false
+	}
+
+	// Fragment fields do not correspond to JSON members, so the default decoding leaves them empty.
+	// MarshalJSONTo is generated as a pair so that a round trip back to JSON does not drop fragment fields.
+	if hasFrag {
+		imports.MarkUsed("jsontext")
+		imports.MarkUsed("json")
+		imports.MarkUsed("client")
+
+		buf.WriteByte('\n')
+		writeUnmarshalMethod(buf, responseType.Name, prepared, hasDecodable, hasInline)
+		writeMarshalMethod(buf, responseType.Name, prepared, hasDecodable)
+	}
+
+	if generateGetters && len(prepared) > 0 {
+		if !hasFrag {
+			buf.WriteByte('\n')
+		}
+		for _, pf := range prepared {
+			if !gosrc.IsValidIdent(pf.goName) {
+				valid = false
+			}
+			writeGetter(buf, responseType.Name, pf)
 		}
 	}
 
-	return fields
+	return valid
 }
 
-// writeTypeDecl writes the type declaration. Field JSON tags are written as raw strings (`json:"id"`)
+// writeTypeDecl writes the gofmt-aligned type declaration. Field JSON tags are written as raw strings (`json:"id"`)
 // (gqlgo/gqlgenc#326). Fragment fields do not correspond to JSON members, so they get json:"-".
-func writeTypeDecl(buf *strings.Builder, responseType *codegen.ResponseType, imports *gosrc.Imports) {
-	fmt.Fprintf(buf, "type %s struct {\n", responseType.Name)
-	for _, field := range responseType.Fields {
-		jsonName := field.Name
-		if field.IsFragment() {
-			jsonName = "-"
+func writeTypeDecl(buf *bytes.Buffer, typeName string, fields []preparedField, maxNameRunes, maxTypeRunes int) bool {
+	valid := true
+	buf.WriteString("type ")
+	buf.WriteString(typeName)
+	buf.WriteString(" struct {\n")
+	for _, pf := range fields {
+		buf.WriteByte('\t')
+		buf.WriteString(pf.goName)
+		writeSpaces(buf, maxNameRunes-pf.nameRunes+1)
+		buf.WriteString(pf.typeStr)
+		writeSpaces(buf, maxTypeRunes-pf.typeRunes+1)
+		buf.WriteString("`json:\"")
+		if pf.field.IsFragment() {
+			buf.WriteByte('-')
+		} else {
+			if strings.ContainsAny(pf.field.Name, "`\n\r") {
+				valid = false
+			}
+			buf.WriteString(pf.field.Name)
 		}
-		fmt.Fprintf(buf, "%s %s `json:\"%s\"`\n", field.GoName(), imports.TypeString(field.Type), jsonName)
+		buf.WriteString("\"`\n")
 	}
 	buf.WriteString("}\n")
+
+	return valid
 }
 
 // writeUnmarshalMethod writes UnmarshalJSONFrom.
@@ -86,40 +237,67 @@ func writeTypeDecl(buf *strings.Builder, responseType *codegen.ResponseType, imp
 //     type satisfying the type condition
 //
 // When a fragment type itself has fragments, that type's UnmarshalJSONFrom decodes them.
-func writeUnmarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType, imports *gosrc.Imports) {
-	fmt.Fprintf(buf, "func (t *%s) UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n", responseType.Name)
-	buf.WriteString("data, err := dec.ReadValue()\nif err != nil {\nreturn err\n}\n")
+func writeUnmarshalMethod(buf *bytes.Buffer, typeName string, fields []preparedField, hasDecodable, hasInline bool) {
+	buf.WriteString("func (t *")
+	buf.WriteString(typeName)
+	buf.WriteString(") UnmarshalJSONFrom(dec *jsontext.Decoder) error {\n\tdata, err := dec.ReadValue()\n\tif err != nil {\n\t\treturn err\n\t}\n")
 
-	if hasDecodableField(responseType) {
-		fmt.Fprintf(buf, "type plain %s\n", responseType.Name)
-		buf.WriteString("if err := json.Unmarshal(data, (*plain)(t)); err != nil {\nreturn err\n}\n")
+	if hasDecodable {
+		buf.WriteString("\ttype plain ")
+		buf.WriteString(typeName)
+		buf.WriteString("\n\tif err := json.Unmarshal(data, (*plain)(t)); err != nil {\n\t\treturn err\n\t}\n")
 	}
 
-	for _, field := range fieldsOfKind(responseType, codegen.FragmentSpread) {
-		fmt.Fprintf(buf, "if err := json.Unmarshal(data, &t.%s); err != nil {\nreturn err\n}\n", field.GoName())
+	for _, pf := range fields {
+		if pf.field.TypeKind != codegen.FragmentSpread {
+			continue
+		}
+		buf.WriteString("\tif err := json.Unmarshal(data, &t.")
+		buf.WriteString(pf.goName)
+		buf.WriteString("); err != nil {\n\t\treturn err\n\t}\n")
 	}
 
 	// __typename is generated as a non-null string, so switch on it without dereferencing a pointer.
-	if cases := typenameCases(fieldsOfKind(responseType, codegen.InlineFragment)); len(cases) > 0 {
-		buf.WriteString("switch t.Typename {\n")
-		for _, typenameCase := range cases {
-			quoted := make([]string, 0, len(typenameCase.Typenames))
-			for _, typename := range typenameCase.Typenames {
-				quoted = append(quoted, strconv.Quote(typename))
-			}
-			fmt.Fprintf(buf, "case %s:\n", strings.Join(quoted, ", "))
-
-			for _, field := range typenameCase.Fragments {
-				// The type of an inline fragment field is a pointer to the branch type.
-				branchType := strings.TrimPrefix(imports.TypeString(field.Type), "*")
-				fmt.Fprintf(buf, "t.%s = &%s{}\n", field.GoName(), branchType)
-				fmt.Fprintf(buf, "if err := json.Unmarshal(data, t.%s); err != nil {\nreturn err\n}\n", field.GoName())
+	if hasInline {
+		var inlineFields []*codegen.Field
+		typeStrByField := make(map[*codegen.Field]string)
+		for _, pf := range fields {
+			if pf.field.TypeKind == codegen.InlineFragment {
+				inlineFields = append(inlineFields, pf.field)
+				typeStrByField[pf.field] = pf.typeStr
 			}
 		}
-		buf.WriteString("}\n")
+
+		if cases := typenameCases(inlineFields); len(cases) > 0 {
+			buf.WriteString("\tswitch t.Typename {\n")
+			for _, typenameCase := range cases {
+				buf.WriteString("\tcase ")
+				for i, typename := range typenameCase.Typenames {
+					if i > 0 {
+						buf.WriteString(", ")
+					}
+					buf.WriteString(strconv.Quote(typename))
+				}
+				buf.WriteString(":\n")
+
+				for _, field := range typenameCase.Fragments {
+					goName := field.GoName()
+					// The type of an inline fragment field is a pointer to the branch type.
+					branchType := strings.TrimPrefix(typeStrByField[field], "*")
+					buf.WriteString("\t\tt.")
+					buf.WriteString(goName)
+					buf.WriteString(" = &")
+					buf.WriteString(branchType)
+					buf.WriteString("{}\n\t\tif err := json.Unmarshal(data, t.")
+					buf.WriteString(goName)
+					buf.WriteString("); err != nil {\n\t\t\treturn err\n\t\t}\n")
+				}
+			}
+			buf.WriteString("\t}\n")
+		}
 	}
 
-	buf.WriteString("return nil\n}\n")
+	buf.WriteString("\treturn nil\n}\n")
 }
 
 // typenameCase represents one case of the switch on __typename in UnmarshalJSONFrom.
@@ -160,11 +338,19 @@ func typenameCases(inlineFragments []*codegen.Field) []typenameCase {
 	for _, typename := range typenames {
 		fragments := fragmentsByTypename[typename]
 
-		names := make([]string, 0, len(fragments))
-		for _, fragment := range fragments {
-			names = append(names, fragment.Name)
+		var key string
+		if len(fragments) == 1 {
+			key = fragments[0].Name
+		} else {
+			var kb strings.Builder
+			for i, fragment := range fragments {
+				if i > 0 {
+					kb.WriteByte(',')
+				}
+				kb.WriteString(fragment.Name)
+			}
+			key = kb.String()
 		}
-		key := strings.Join(names, ",")
 
 		if i, ok := caseIndexes[key]; ok {
 			cases[i].Typenames = append(cases[i].Typenames, typename)
@@ -184,24 +370,38 @@ func typenameCases(inlineFragments []*codegen.Field) []typenameCase {
 // the inline fragments that hold values, combined into one JSON object. The output members are sorted by key in
 // ascending order. By default json/v2 outputs map members in iteration order (which changes on every run), so
 // json.Deterministic is specified to get the same JSON from the same value every time.
-func writeMarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType) {
-	fmt.Fprintf(buf, "func (t *%s) MarshalJSONTo(enc *jsontext.Encoder) error {\n", responseType.Name)
-	buf.WriteString("merged := map[string]jsontext.Value{}\n")
+func writeMarshalMethod(buf *bytes.Buffer, typeName string, fields []preparedField, hasDecodable bool) {
+	buf.WriteString("func (t *")
+	buf.WriteString(typeName)
+	buf.WriteString(") MarshalJSONTo(enc *jsontext.Encoder) error {\n\tmerged := map[string]jsontext.Value{}\n")
 
-	if hasDecodableField(responseType) {
-		fmt.Fprintf(buf, "type plain %s\n", responseType.Name)
-		buf.WriteString("if err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\nreturn err\n}\n")
+	if hasDecodable {
+		buf.WriteString("\ttype plain ")
+		buf.WriteString(typeName)
+		buf.WriteString("\n\tif err := client.MergeJSONObject(merged, (*plain)(t)); err != nil {\n\t\treturn err\n\t}\n")
 	}
 
-	for _, field := range fieldsOfKind(responseType, codegen.FragmentSpread) {
-		fmt.Fprintf(buf, "if err := client.MergeJSONObject(merged, &t.%s); err != nil {\nreturn err\n}\n", field.GoName())
+	for _, pf := range fields {
+		if pf.field.TypeKind != codegen.FragmentSpread {
+			continue
+		}
+		buf.WriteString("\tif err := client.MergeJSONObject(merged, &t.")
+		buf.WriteString(pf.goName)
+		buf.WriteString("); err != nil {\n\t\treturn err\n\t}\n")
 	}
 
-	for _, field := range fieldsOfKind(responseType, codegen.InlineFragment) {
-		fmt.Fprintf(buf, "if t.%s != nil {\nif err := client.MergeJSONObject(merged, t.%s); err != nil {\nreturn err\n}\n}\n", field.GoName(), field.GoName())
+	for _, pf := range fields {
+		if pf.field.TypeKind != codegen.InlineFragment {
+			continue
+		}
+		buf.WriteString("\tif t.")
+		buf.WriteString(pf.goName)
+		buf.WriteString(" != nil {\n\t\tif err := client.MergeJSONObject(merged, t.")
+		buf.WriteString(pf.goName)
+		buf.WriteString("); err != nil {\n\t\t\treturn err\n\t\t}\n\t}\n")
 	}
 
-	buf.WriteString("return json.MarshalEncode(enc, merged, json.Deterministic(true))\n}\n")
+	buf.WriteString("\treturn json.MarshalEncode(enc, merged, json.Deterministic(true))\n}\n")
 }
 
 // writeGetter writes the getter of a field. The getter can be called on a nil receiver, in which case it returns
@@ -211,17 +411,25 @@ func writeMarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType
 // (t.GetUser().GetName()): getters have pointer receivers, and a returned struct value is not addressable. The
 // returned pointer is never nil; on a nil receiver it points to a new zero value. Other types (scalars, pointers,
 // slices) are returned as values.
-func writeGetter(buf *strings.Builder, typeName string, field *codegen.Field, imports *gosrc.Imports) {
-	returnType, returnExpr := imports.TypeString(field.Type), "t."+field.GoName()
-	if _, ok := field.Type.Underlying().(*types.Struct); ok {
-		returnType, returnExpr = "*"+returnType, "&"+returnExpr
-	}
+func writeGetter(buf *bytes.Buffer, typeName string, pf preparedField) {
+	_, isStruct := pf.field.Type.Underlying().(*types.Struct)
 
-	fmt.Fprintf(buf, `func (t *%s) Get%s() %s {
-	if t == nil {
-		t = &%s{}
+	buf.WriteString("func (t *")
+	buf.WriteString(typeName)
+	buf.WriteString(") Get")
+	buf.WriteString(pf.goName)
+	buf.WriteString("() ")
+	if isStruct {
+		buf.WriteByte('*')
 	}
-	return %s
-}
-`, typeName, field.GoName(), returnType, typeName, returnExpr)
+	buf.WriteString(pf.typeStr)
+	buf.WriteString(" {\n\tif t == nil {\n\t\tt = &")
+	buf.WriteString(typeName)
+	buf.WriteString("{}\n\t}\n\treturn ")
+	if isStruct {
+		buf.WriteByte('&')
+	}
+	buf.WriteString("t.")
+	buf.WriteString(pf.goName)
+	buf.WriteString("\n}\n")
 }

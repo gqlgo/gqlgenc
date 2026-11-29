@@ -204,3 +204,61 @@ func TestWriteFile(t *testing.T) {
 		})
 	}
 }
+
+func TestIsSimpleValidTypeExpr(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		expr string
+	}
+
+	type want struct {
+		valid bool
+	}
+
+	tests := []struct {
+		name string
+		args args
+		want want
+	}{
+		{
+			name: "returns true for a pointer to a slice of qualified types",
+			args: args{expr: "*[]*domain.Status"},
+			want: want{valid: true},
+		},
+		{
+			name: "returns true for map[string]any",
+			args: args{expr: "map[string]any"},
+			want: want{valid: true},
+		},
+		{
+			// Unresolved types produce "*invalid type" and must fall back to WriteFile
+			name: "returns false for an invalid type placeholder",
+			args: args{expr: "*invalid type"},
+			want: want{valid: false},
+		},
+		{
+			// Go keywords cannot be identifiers in type expressions
+			name: "returns false when the identifier is a Go keyword",
+			args: args{expr: "func"},
+			want: want{valid: false},
+		},
+		{
+			// Boundary: empty string
+			name: "returns false for an empty string",
+			args: args{expr: ""},
+			want: want{valid: false},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := IsSimpleValidTypeExpr(tt.args.expr)
+			if diff := cmp.Diff(tt.want.valid, got); diff != "" {
+				t.Errorf("valid diff(-want +got): %s", diff)
+			}
+		})
+	}
+}

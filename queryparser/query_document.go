@@ -2,6 +2,7 @@ package queryparser
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/Yamashou/gqlgenc/v3/internal/gosrc"
 
@@ -16,26 +17,37 @@ import (
 // operation, a document holding only that operation and the fragments it references (which becomes the query
 // sent to the server).
 func Load(schema *ast.Schema, queryFiles []string) (*ast.QueryDocument, []*ast.QueryDocument, error) {
-	querySources, err := LoadQuerySources(queryFiles)
+	queryDocument, err := ParseQueryFiles(queryFiles)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load query sources failed: %w", err)
+		return nil, nil, err
 	}
 
-	queryDocument, err := QueryDocument(schema, querySources)
+	operationQueryDocuments, err := ValidateQueryDocument(schema, queryDocument)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build query document failed: %w", err)
-	}
-
-	operationQueryDocuments, err := OperationQueryDocuments(schema, queryDocument.Operations)
-	if err != nil {
-		return nil, nil, fmt.Errorf("build operation documents failed: %w", err)
 	}
 
 	return queryDocument, operationQueryDocuments, nil
 }
 
-// QueryDocument parses and validate query sources.
-func QueryDocument(schema *ast.Schema, querySources []*ast.Source) (*ast.QueryDocument, error) {
+// PrepareSchema declares client-only directives (@goFragment) on schema so subsequent concurrent reads of schema
+// during query validation and type binding do not mutate schema.Directives.
+func PrepareSchema(schema *ast.Schema) {
+	injectGoFragmentDirective(schema)
+}
+
+// ParseQueryFiles reads and parses the query files matched by queryFiles and injects __typename into inline
+// fragment selection sets. It does not depend on the schema, so it can run concurrently with schema loading.
+func ParseQueryFiles(queryFiles []string) (*ast.QueryDocument, error) {
+	querySources, err := LoadQuerySources(queryFiles)
+	if err != nil {
+		return nil, fmt.Errorf("load query sources failed: %w", err)
+	}
+
+	return parseQuerySources(querySources)
+}
+
+func parseQuerySources(querySources []*ast.Source) (*ast.QueryDocument, error) {
 	var queryDocument ast.QueryDocument
 
 	for _, querySource := range querySources {
@@ -49,9 +61,17 @@ func QueryDocument(schema *ast.Schema, querySources []*ast.Source) (*ast.QueryDo
 	}
 
 	injectTypenames(&queryDocument)
-	injectGoFragmentDirective(schema)
 
-	if errs := validator.ValidateWithRules(schema, &queryDocument, nil); errs != nil {
+	return &queryDocument, nil
+}
+
+// ValidateQueryDocument validates a parsed queryDocument against schema and splits it into per-operation documents.
+// If @goFragment is not yet declared on schema, it validates against a shallow copy of schema with @goFragment added
+// so concurrent callers sharing a schema (such as parallel tests) do not race on schema.Directives.
+func ValidateQueryDocument(schema *ast.Schema, queryDocument *ast.QueryDocument) ([]*ast.QueryDocument, error) {
+	validationSchema := schemaWithGoFragmentDirective(schema)
+
+	if errs := validator.ValidateWithRules(validationSchema, queryDocument, nil); errs != nil {
 		return nil, fmt.Errorf("validate query: %w", errs)
 	}
 
@@ -59,7 +79,42 @@ func QueryDocument(schema *ast.Schema, querySources []*ast.Source) (*ast.QueryDo
 		return nil, fmt.Errorf("is not unique operation name: %w", err)
 	}
 
-	return &queryDocument, nil
+	return OperationQueryDocuments(queryDocument.Operations), nil
+}
+
+func schemaWithGoFragmentDirective(schema *ast.Schema) *ast.Schema {
+	if schema.Directives[goFragmentDirectiveName] != nil {
+		return schema
+	}
+
+	cloned := *schema
+	cloned.Directives = maps.Clone(schema.Directives)
+	if cloned.Directives == nil {
+		cloned.Directives = make(map[string]*ast.DirectiveDefinition, 1)
+	}
+	injectGoFragmentDirective(&cloned)
+
+	return &cloned
+}
+
+// QueryDocument parses and validate query sources.
+func QueryDocument(schema *ast.Schema, querySources []*ast.Source) (*ast.QueryDocument, error) {
+	queryDocument, err := parseQuerySources(querySources)
+	if err != nil {
+		return nil, err
+	}
+
+	injectGoFragmentDirective(schema)
+
+	if errs := validator.ValidateWithRules(schema, queryDocument, nil); errs != nil {
+		return nil, fmt.Errorf("validate query: %w", errs)
+	}
+
+	if err := isUniqueOperationName(queryDocument.Operations); err != nil {
+		return nil, fmt.Errorf("is not unique operation name: %w", err)
+	}
+
+	return queryDocument, nil
 }
 
 // typenameFieldName is the GraphQL meta-field used to discriminate interface and union types.
@@ -155,7 +210,7 @@ func isUniqueOperationName(operations ast.OperationList) error {
 	return nil
 }
 
-func OperationQueryDocuments(schema *ast.Schema, operations ast.OperationList) ([]*ast.QueryDocument, error) {
+func OperationQueryDocuments(operations ast.OperationList) []*ast.QueryDocument {
 	queryDocuments := make([]*ast.QueryDocument, 0, len(operations))
 
 	for _, operation := range operations {
@@ -167,56 +222,45 @@ func OperationQueryDocuments(schema *ast.Schema, operations ast.OperationList) (
 			Position:   nil,
 		}
 
-		if errs := validator.ValidateWithRules(schema, queryDocument, nil); errs != nil {
-			return nil, fmt.Errorf("validate operation %q: %w", operation.Name, errs)
-		}
-
 		queryDocuments = append(queryDocuments, queryDocument)
 	}
 
-	return queryDocuments, nil
+	return queryDocuments
 }
 
 func fragmentsInOperationDefinition(operation *ast.OperationDefinition) ast.FragmentDefinitionList {
-	fragments := fragmentsInOperationWalker(operation.SelectionSet)
-	uniqueFragments := fragmentsUnique(fragments)
-
-	return uniqueFragments
-}
-
-func fragmentsUnique(fragments ast.FragmentDefinitionList) ast.FragmentDefinitionList {
-	seenFragments := make(map[string]struct{}, len(fragments))
-	uniqueFragments := make(ast.FragmentDefinitionList, 0, len(fragments))
-
-	for _, fragment := range fragments {
-		if _, ok := seenFragments[fragment.Name]; ok {
-			continue
-		}
-
-		uniqueFragments = append(uniqueFragments, fragment)
-		seenFragments[fragment.Name] = struct{}{}
-	}
-
-	return uniqueFragments
-}
-
-func fragmentsInOperationWalker(selectionSet ast.SelectionSet) ast.FragmentDefinitionList {
 	var fragments ast.FragmentDefinitionList
+	var seen map[string]struct{}
 
-	for _, selection := range selectionSet {
-		var selectionSet ast.SelectionSet
-		switch selection := selection.(type) {
-		case *ast.Field:
-			selectionSet = selection.SelectionSet
-		case *ast.InlineFragment:
-			selectionSet = selection.SelectionSet
-		case *ast.FragmentSpread:
-			fragments = append(fragments, selection.Definition)
-			selectionSet = selection.Definition.SelectionSet
+	var walk func(ast.SelectionSet)
+	walk = func(selectionSet ast.SelectionSet) {
+		for _, selection := range selectionSet {
+			switch selection := selection.(type) {
+			case *ast.Field:
+				if len(selection.SelectionSet) > 0 {
+					walk(selection.SelectionSet)
+				}
+			case *ast.InlineFragment:
+				if len(selection.SelectionSet) > 0 {
+					walk(selection.SelectionSet)
+				}
+			case *ast.FragmentSpread:
+				if selection.Definition == nil {
+					continue
+				}
+				if seen == nil {
+					seen = make(map[string]struct{})
+				}
+				if _, ok := seen[selection.Name]; ok {
+					continue
+				}
+				seen[selection.Name] = struct{}{}
+				fragments = append(fragments, selection.Definition)
+				walk(selection.Definition.SelectionSet)
+			}
 		}
-
-		fragments = append(fragments, fragmentsInOperationWalker(selectionSet)...)
 	}
+	walk(operation.SelectionSet)
 
 	return fragments
 }
@@ -229,6 +273,7 @@ func fragmentsInOperationWalker(selectionSet ast.SelectionSet) ast.FragmentDefin
 func TypesFromQueryDocuments(schema *ast.Schema, queryDocuments []*ast.QueryDocument) map[string]bool {
 	usedTypes := make(map[string]bool)
 	processedTypes := make(map[string]bool)
+	visitedFragments := make(map[string]bool)
 
 	for _, doc := range queryDocuments {
 		for _, op := range doc.Operations {
@@ -239,14 +284,14 @@ func TypesFromQueryDocuments(schema *ast.Schema, queryDocuments []*ast.QueryDocu
 				}
 				collectInputOrEnum(def, schema, usedTypes, processedTypes)
 			}
-			enumsFromSelectionSet(op.SelectionSet, schema, usedTypes)
+			enumsFromSelectionSet(op.SelectionSet, schema, usedTypes, visitedFragments)
 		}
 	}
 
 	return usedTypes
 }
 
-func enumsFromSelectionSet(selectionSet ast.SelectionSet, schema *ast.Schema, usedTypes map[string]bool) {
+func enumsFromSelectionSet(selectionSet ast.SelectionSet, schema *ast.Schema, usedTypes, visitedFragments map[string]bool) {
 	for _, selection := range selectionSet {
 		switch selection := selection.(type) {
 		case *ast.Field:
@@ -256,12 +301,17 @@ func enumsFromSelectionSet(selectionSet ast.SelectionSet, schema *ast.Schema, us
 					usedTypes[typeName] = true
 				}
 			}
-			enumsFromSelectionSet(selection.SelectionSet, schema, usedTypes)
+			if len(selection.SelectionSet) > 0 {
+				enumsFromSelectionSet(selection.SelectionSet, schema, usedTypes, visitedFragments)
+			}
 		case *ast.InlineFragment:
-			enumsFromSelectionSet(selection.SelectionSet, schema, usedTypes)
+			if len(selection.SelectionSet) > 0 {
+				enumsFromSelectionSet(selection.SelectionSet, schema, usedTypes, visitedFragments)
+			}
 		case *ast.FragmentSpread:
-			if selection.Definition != nil {
-				enumsFromSelectionSet(selection.Definition.SelectionSet, schema, usedTypes)
+			if selection.Definition != nil && !visitedFragments[selection.Name] {
+				visitedFragments[selection.Name] = true
+				enumsFromSelectionSet(selection.Definition.SelectionSet, schema, usedTypes, visitedFragments)
 			}
 		}
 	}

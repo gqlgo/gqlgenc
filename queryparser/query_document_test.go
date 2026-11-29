@@ -328,10 +328,7 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 			if err != nil {
 				t.Fatalf("QueryDocument() error = %v", err)
 			}
-			queryDocuments, err := OperationQueryDocuments(schema, queryDocument.Operations)
-			if err != nil {
-				t.Fatalf("OperationQueryDocuments() error = %v", err)
-			}
+			queryDocuments := OperationQueryDocuments(queryDocument.Operations)
 
 			got := TypesFromQueryDocuments(schema, queryDocuments)
 

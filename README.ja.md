@@ -869,7 +869,7 @@ sequenceDiagram
 gqlgenc のコードを初めて読むときは、出力から入力へさかのぼる順に読むと、各パッケージが何のためにあるかを追いやすくなります。
 
 1. **入力と出力を見比べる**（`testdata/integration/basic/`）: 設定（`.gqlgenc.yml`）・スキーマ（`schema/schema.graphql`）・クエリ（`query/query.graphql`）が入力で、`domain/query_gen.go` と `query/client_gen.go` が出力です。`run_test.go` の `Test_IntegrationTest_*` は、このディレクトリで生成を実行し、出力を `want/*.txt` と比べ、生成したクライアントでテスト用のサーバーを呼びます。`testdata/integration/` の他のディレクトリは、ディレクトリ名の機能やエラーを 1 つずつ扱います
-2. **出力を書くコードを読む**（`plugins/clientgen`・`plugins/querygen`）: `client_gen.go` の Vars 構造体と Operation 値は `plugins/clientgen/template.tmpl` が書きます。`query_gen.go` のドキュメント定数は `plugins/querygen/template.tmpl` が書き、レスポンス型の宣言とメソッドは `plugins/querygen/code_generator.go` の `genCode` が書きます（型の宣言は `writeTypeDecl`、`UnmarshalJSONFrom` は `writeUnmarshalMethod`、`MarshalJSONTo` は `writeMarshalMethod`、getter は `writeGetter`）。テンプレートは 2 つとも短く、分岐の多いレスポンス型は Go のコードで組み立てます
+2. **出力を書くコードを読む**（`plugins/clientgen`・`plugins/querygen`）: `client_gen.go` の Vars 構造体と Operation 値は `plugins/clientgen/template.go` が書きます。`query_gen.go` のドキュメント定数とレスポンス型の宣言・メソッドは `plugins/querygen/template.go` と `plugins/querygen/code_generator.go` が書きます（型の宣言は `writeTypeDecl`、`UnmarshalJSONFrom` は `writeUnmarshalMethod`、`MarshalJSONTo` は `writeMarshalMethod`、getter は `writeGetter`）
 3. **出力の元になるデータを読む**（`codegen`）: 手順 2 のコードが読むのは、`codegen.Operation`（`operation.go`）と `codegen.ResponseType`・`codegen.Field`（`gotype.go`）です。`GoTypeGenerator.CreateResponseTypes` がクエリの選択をたどり、`newField` が選択の種類（`Scalar`・`Object`・`FragmentSpread`・`InlineFragment`）と Go の型を決めます。型名とフィールドの Go 型の決め方を知りたいときは、ここを読みます
 4. **全体の流れを読む**（`run.go`・`plugins/plugins.go`）: `run.go` の `generateOutputs` が、上の「アーキテクチャと処理フロー」の 3〜8 を順に呼びます。`plugins.GenerateCode` は、modelgen → codegen → querygen → clientgen の順に呼びます
 5. **生成したコードが呼ぶランタイムを読む**（`client`）: `client/operation.go` の `Post`・`Get` から、リクエストの組み立て（`request.go`・`multipart_request.go`）とレスポンスの解析（`response.go`）へ進みます。Subscription は `subscription.go`、フラグメントを含む型の `MarshalJSONTo` が呼ぶ `MergeJSONObject` は `merge.go` にあります。使い方は `client/example_test.go` と `client/example_option_test.go` の Example にまとめてあり、`go test` が出力を確かめます
@@ -878,7 +878,7 @@ gqlgenc のコードを初めて読むときは、出力から入力へさかの
 
 | 変えたいもの | 見る場所 |
 |---|---|
-| Vars 構造体・Operation 値の形 | `plugins/clientgen/template.tmpl` |
+| Vars 構造体・Operation 値の形 | `plugins/clientgen/template.go` |
 | レスポンス型の宣言・デコード・エンコード・getter | `plugins/querygen/code_generator.go` |
 | レスポンス型の型名、フィールドの Go 型、束縛した型の使い方 | `codegen/gotype.go` |
 | オペレーションの変数の型、サーバーへ送る Document | `codegen/operation.go` |

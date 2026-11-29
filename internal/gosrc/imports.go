@@ -14,6 +14,13 @@ type Imports struct {
 	destPkgPath string
 	// specs are the imports in the order they were added.
 	specs []*importSpec
+	// byPath and byAlias index specs by import path and local alias.
+	byPath  map[string]*importSpec
+	byAlias map[string]*importSpec
+	// used records aliases referenced via Qualifier or MarkUsed.
+	used map[string]bool
+	// typeStrings caches TypeString results on this Imports instance.
+	typeStrings map[types.Type]string
 }
 
 // importSpec is one import.
@@ -29,7 +36,21 @@ type importSpec struct {
 
 // NewImports creates the Imports of a file generated into the package with import path destPkgPath.
 func NewImports(destPkgPath string) *Imports {
-	return &Imports{destPkgPath: destPkgPath, specs: nil}
+	return &Imports{
+		destPkgPath: destPkgPath,
+		specs:       nil,
+		byPath:      map[string]*importSpec{},
+		byAlias:     map[string]*importSpec{},
+		used:        map[string]bool{},
+		typeStrings: map[types.Type]string{},
+	}
+}
+
+// MarkUsed marks the import with local name alias as referenced by the generated body.
+func (s *Imports) MarkUsed(alias string) {
+	if alias != "" {
+		s.used[alias] = true
+	}
 }
 
 // Reserve adds the package path as an import referred to by the package name name. Use it for packages whose
@@ -53,7 +74,10 @@ func (s *Imports) Reserve(path, name string) error {
 		return fmt.Errorf("import name %s of %q is already used by %q", name, path, existing.path)
 	}
 
-	s.specs = append(s.specs, &importSpec{path: path, name: name, alias: name})
+	spec := &importSpec{path: path, name: name, alias: name}
+	s.specs = append(s.specs, spec)
+	s.byPath[path] = spec
+	s.byAlias[name] = spec
 
 	return nil
 }
@@ -69,6 +93,7 @@ func (s *Imports) Qualifier(pkg *types.Package) string {
 	}
 
 	if existing := s.findByPath(path); existing != nil {
+		s.used[existing.alias] = true
 		return existing.alias
 	}
 
@@ -76,7 +101,11 @@ func (s *Imports) Qualifier(pkg *types.Package) string {
 	for i := 1; s.findByAlias(alias) != nil; i++ {
 		alias = pkg.Name() + strconv.Itoa(i)
 	}
-	s.specs = append(s.specs, &importSpec{path: path, name: pkg.Name(), alias: alias})
+	spec := &importSpec{path: path, name: pkg.Name(), alias: alias}
+	s.specs = append(s.specs, spec)
+	s.byPath[path] = spec
+	s.byAlias[alias] = spec
+	s.used[alias] = true
 
 	return alias
 }
@@ -85,15 +114,69 @@ func (s *Imports) Qualifier(pkg *types.Package) string {
 // qualifies it with that import's name. go/types writes the empty interface as interface{}, so it is normalized to
 // any (non-empty interfaces take the form interface{M()} and are not affected by the replacement).
 func (s *Imports) TypeString(t types.Type) string {
-	return strings.ReplaceAll(types.TypeString(t, s.Qualifier), "interface{}", "any")
+	if cached, ok := s.typeStrings[t]; ok {
+		return cached
+	}
+
+	str, ok := s.fastTypeString(t)
+	if !ok {
+		str = strings.ReplaceAll(types.TypeString(t, s.Qualifier), "interface{}", "any")
+	}
+	s.typeStrings[t] = str
+
+	return str
+}
+
+// fastTypeString formats common uninstantiated types (basic, pointer, slice, named) without allocating a
+// bytes.Buffer inside go/types.TypeString. It returns ok=false for composite or instantiated types.
+func (s *Imports) fastTypeString(t types.Type) (string, bool) {
+	switch typ := t.(type) {
+	case *types.Basic:
+		return typ.Name(), true
+	case *types.Pointer:
+		if elem, ok := s.typeStrings[typ.Elem()]; ok {
+			return "*" + elem, true
+		}
+		elem, ok := s.fastTypeString(typ.Elem())
+		if !ok {
+			return "", false
+		}
+		s.typeStrings[typ.Elem()] = elem
+		return "*" + elem, true
+	case *types.Slice:
+		if elem, ok := s.typeStrings[typ.Elem()]; ok {
+			return "[]" + elem, true
+		}
+		elem, ok := s.fastTypeString(typ.Elem())
+		if !ok {
+			return "", false
+		}
+		s.typeStrings[typ.Elem()] = elem
+		return "[]" + elem, true
+	case *types.Named:
+		if typ.TypeArgs().Len() > 0 || typ.Obj() == nil {
+			return "", false
+		}
+		pkg := typ.Obj().Pkg()
+		if pkg == nil {
+			return typ.Obj().Name(), true
+		}
+		qual := s.Qualifier(pkg)
+		if qual == "" {
+			return typ.Obj().Name(), true
+		}
+		return qual + "." + typ.Obj().Name(), true
+	default:
+		return "", false
+	}
 }
 
 // lines returns the lines written inside the import declaration. Imports whose names are not in used are not
-// written. If used is nil, all imports are written.
+// written. If used is nil, all imports are written. Each import spec is prefixed with indent.
 //
 // Like goimports, it separates standard packages (whose first import path element has no dot) from the others with
 // a blank line, and sorts each group by import path.
-func (s *Imports) lines(used map[string]bool) string {
+func (s *Imports) lines(used map[string]bool, indent string) string {
 	var std, others []*importSpec
 	for _, spec := range s.specs {
 		if used != nil && !used[spec.alias] {
@@ -120,6 +203,7 @@ func (s *Imports) lines(used map[string]bool) string {
 			return strings.Compare(a.path, b.path)
 		})
 		for _, spec := range group {
+			lines.WriteString(indent)
 			// Omit the name when the package is referred to by its package name and the import path ends with it.
 			if spec.alias != spec.name || !strings.HasSuffix(spec.path, spec.alias) {
 				lines.WriteString(spec.alias + " ")
@@ -132,23 +216,11 @@ func (s *Imports) lines(used map[string]bool) string {
 }
 
 func (s *Imports) findByPath(path string) *importSpec {
-	for _, spec := range s.specs {
-		if spec.path == path {
-			return spec
-		}
-	}
-
-	return nil
+	return s.byPath[path]
 }
 
 func (s *Imports) findByAlias(alias string) *importSpec {
-	for _, spec := range s.specs {
-		if spec.alias == alias {
-			return spec
-		}
-	}
-
-	return nil
+	return s.byAlias[alias]
 }
 
 // trimVendor removes everything up to /vendor/ from the path of a package under a vendor directory.

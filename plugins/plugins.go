@@ -4,7 +4,6 @@ package plugins
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	gqlgenconfig "github.com/99designs/gqlgen/codegen/config"
 
@@ -19,7 +18,8 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// GenerateCode generates the configured outputs (model, query, client).
+// GenerateCode generates the configured outputs (model, query, client) and returns the filenames whose generated
+// Go syntax has already been verified during emission.
 //
 // gqlgenCfg is the gqlgen configuration after type binding (holding the schema, the bindings, and the package
 // cache), binder is the binder that resolves bound Go types, queryDocument is the document holding every operation
@@ -33,26 +33,25 @@ func GenerateCode(
 	binder *typebind.Binder,
 	queryDocument *ast.QueryDocument,
 	operationQueryDocuments []*ast.QueryDocument,
-) error {
+) (map[string]bool, error) {
+	prevalidated := make(map[string]bool, 3)
+
 	// modelgen (a gqlgen plugin)
 	if cfg.ModelGen.IsDefined() {
-		endWarm := perf.Region(ctx, "GenerateCode/warmPackageNames")
-		warmPackageNames(cfg, gqlgenCfg)
-		endWarm()
-
 		endModelgen := perf.Region(ctx, "GenerateCode/modelgen")
-		err := modelgen.Generate(gqlgenCfg, cfg.ModelOnlyUsed, operationQueryDocuments)
+		generatedModels, modelValid, err := modelgen.Generate(gqlgenCfg, cfg.ModelOnlyUsed, operationQueryDocuments)
 		endModelgen()
 		if err != nil {
-			return err //nolint:wrapcheck // modelgen.Generate returns the error prefixed with the plugin name
+			return nil, err //nolint:wrapcheck // modelgen.Generate returns the error prefixed with the plugin name
 		}
-		// Writing model_gen.go changes the contents of the model package, so evict it from the binder's cache.
-		// In configurations that also list the model output location in bind.type.packages (e.g. hand-written code
-		// in the same package refers to generated types), codegen's type resolution would otherwise see the cache
-		// loaded during autobind, in its broken state before the models were generated.
-		// gqlgen's Packages cache has already been reloaded by ReloadAllPackages() inside modelgen, so the next
-		// load gets the post-generation state through the fallback.
+		if modelValid {
+			prevalidated[cfg.ModelGen.Filename] = true
+		}
+		// Writing model_gen.go changes the contents of the model package, so evict any stale pre-generation package
+		// from the binder's cache (e.g. in self-referencing layouts where bind.type.packages includes the model
+		// package) and register the generated Input / Enum types directly in memory.
 		binder.Evict(cfg.ModelGen.ImportPath)
+		binder.RegisterGeneratedTypes(cfg.ModelGen.Pkg(), generatedModels.Enums, generatedModels.Structs)
 	}
 
 	// Take the binding table after modelgen so it includes the bindings of the models modelgen generated.
@@ -64,7 +63,7 @@ func GenerateCode(
 	responseTypes, err := codegen.NewGoTypeGenerator(cfg, gqlgenCfg.Schema, models, binder).CreateResponseTypes(queryDocument.Operations)
 	endResponseTypes()
 	if err != nil {
-		return fmt.Errorf("failed to create go types: %w", err)
+		return nil, fmt.Errorf("failed to create go types: %w", err)
 	}
 
 	codegen.StripGoFragmentDirectives(queryDocument)
@@ -73,30 +72,70 @@ func GenerateCode(
 	operations, err := codegen.NewOperationGenerator(models, binder).CreateOperations(queryDocument, operationQueryDocuments)
 	endOperations()
 	if err != nil {
-		return fmt.Errorf("failed to create operations: %w", err)
+		return nil, fmt.Errorf("failed to create operations: %w", err)
+	}
+
+	// querygen and clientgen write independent files and read-only inputs, so run them concurrently when both are set.
+	if cfg.QueryGen.IsDefined() && cfg.ClientGen.IsDefined() {
+		type genResult struct {
+			valid bool
+			err   error
+		}
+		clientCh := make(chan genResult, 1)
+		go func() {
+			defer perf.Region(ctx, "GenerateCode/clientgen")()
+			valid, clientErr := clientgen.Generate(cfg, operations)
+			clientCh <- genResult{valid: valid, err: clientErr}
+		}()
+
+		endQuerygen := perf.Region(ctx, "GenerateCode/querygen")
+		queryValid, queryErr := querygen.Generate(cfg, operations, responseTypes)
+		endQuerygen()
+
+		clientRes := <-clientCh
+		if queryErr != nil {
+			return nil, fmt.Errorf("querygen failed: %w", queryErr)
+		}
+		if clientRes.err != nil {
+			return nil, fmt.Errorf("clientgen failed: %w", clientRes.err)
+		}
+		if queryValid {
+			prevalidated[cfg.QueryGen.Filename] = true
+		}
+		if clientRes.valid {
+			prevalidated[cfg.ClientGen.Filename] = true
+		}
+
+		return prevalidated, nil
 	}
 
 	// querygen
 	if cfg.QueryGen.IsDefined() {
 		endQuerygen := perf.Region(ctx, "GenerateCode/querygen")
-		err := querygen.Generate(cfg, operations, responseTypes)
+		valid, err := querygen.Generate(cfg, operations, responseTypes)
 		endQuerygen()
 		if err != nil {
-			return fmt.Errorf("querygen failed: %w", err)
+			return nil, fmt.Errorf("querygen failed: %w", err)
+		}
+		if valid {
+			prevalidated[cfg.QueryGen.Filename] = true
 		}
 	}
 
 	// clientgen
 	if cfg.ClientGen.IsDefined() {
 		endClientgen := perf.Region(ctx, "GenerateCode/clientgen")
-		err := clientgen.Generate(cfg, operations)
+		valid, err := clientgen.Generate(cfg, operations)
 		endClientgen()
 		if err != nil {
-			return fmt.Errorf("clientgen failed: %w", err)
+			return nil, fmt.Errorf("clientgen failed: %w", err)
+		}
+		if valid {
+			prevalidated[cfg.ClientGen.Filename] = true
 		}
 	}
 
-	return nil
+	return prevalidated, nil
 }
 
 // boundGoTypes extracts from gqlgen's binding table the bound Go type ("import/path.TypeName") for each schema type
@@ -111,15 +150,4 @@ func boundGoTypes(models gqlgenconfig.TypeMap) map[string]string {
 	}
 
 	return goTypes
-}
-
-// warmPackageNames prefetches, in a single go list, the name resolution of the packages the model file imports
-// (the packages of bound types). If gqlgen's modelgen resolved them one by one while rendering the template, it
-// would start a go list subprocess for each referenced package. Packages already loaded by autobind and others only
-// have their names copied from the cache without starting a subprocess, so this runs at this point, before
-// generation's writes evict them.
-//
-// querygen and clientgen take package names from type information, so they need no prefetching.
-func warmPackageNames(cfg *config.Config, gqlgenCfg *gqlgenconfig.Config) {
-	gqlgenCfg.Packages.LoadAllNames(slices.Concat(cfg.TypeAutobind, gqlgenCfg.Models.ReferencedPackages())...)
 }

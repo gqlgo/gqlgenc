@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"go/parser"
+	"go/scanner"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -223,7 +225,7 @@ func (b *outputBackup) planCommit() (outputCommitAction, error) {
 		return outputCommitActionNone, nil
 	}
 
-	generated, err := os.ReadFile(b.path)
+	genInfo, err := os.Stat(b.path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			// Generation left nothing in the output location, e.g. a model file without declarations was removed.
@@ -232,17 +234,66 @@ func (b *outputBackup) planCommit() (outputCommitAction, error) {
 
 		return 0, fmt.Errorf("read generated output: %w", err)
 	}
+	if genInfo.IsDir() {
+		return 0, fmt.Errorf("read generated output: %s is a directory", b.path)
+	}
 
-	previous, err := os.ReadFile(b.bakPath)
+	bakInfo, err := os.Stat(b.bakPath)
 	if err != nil {
 		return 0, fmt.Errorf("read output backup: %w", err)
 	}
+	if bakInfo.IsDir() {
+		return 0, fmt.Errorf("read output backup: %s is a directory", b.bakPath)
+	}
+	if genInfo.Size() != bakInfo.Size() {
+		return outputCommitActionKeepGenerated, nil
+	}
 
-	if bytes.Equal(generated, previous) {
+	equal, err := filesEqual(b.path, b.bakPath)
+	if err != nil {
+		return 0, err
+	}
+	if equal {
 		return outputCommitActionKeepPrevious, nil
 	}
 
 	return outputCommitActionKeepGenerated, nil
+}
+
+// filesEqual compares two regular files of equal expected size in fixed-size stack chunks without allocating
+// full-file buffers on the heap.
+func filesEqual(generatedPath, backupPath string) (bool, error) {
+	genFile, err := os.Open(generatedPath)
+	if err != nil {
+		return false, fmt.Errorf("read generated output: %w", err)
+	}
+	defer func() { _ = genFile.Close() }()
+
+	bakFile, err := os.Open(backupPath)
+	if err != nil {
+		return false, fmt.Errorf("read output backup: %w", err)
+	}
+	defer func() { _ = bakFile.Close() }()
+
+	var genBuf, bakBuf [32 * 1024]byte
+	for {
+		genN, genErr := io.ReadFull(genFile, genBuf[:])
+		if genErr != nil && !errors.Is(genErr, io.EOF) && !errors.Is(genErr, io.ErrUnexpectedEOF) {
+			return false, fmt.Errorf("read generated output: %w", genErr)
+		}
+
+		bakN, bakErr := io.ReadFull(bakFile, bakBuf[:])
+		if bakErr != nil && !errors.Is(bakErr, io.EOF) && !errors.Is(bakErr, io.ErrUnexpectedEOF) {
+			return false, fmt.Errorf("read output backup: %w", bakErr)
+		}
+
+		if genN != bakN || !bytes.Equal(genBuf[:genN], bakBuf[:bakN]) {
+			return false, nil
+		}
+		if errors.Is(genErr, io.EOF) || errors.Is(genErr, io.ErrUnexpectedEOF) {
+			return errors.Is(bakErr, io.EOF) || errors.Is(bakErr, io.ErrUnexpectedEOF), nil
+		}
+	}
 }
 
 // applyCommit performs what planCommit decided and moves an unsettled backup to Committed. It does nothing to a
@@ -297,11 +348,64 @@ func removePackageClauseOnlyModel(cfg *config.Config, cache *packageCache) error
 
 // isPackageClauseOnly reports whether filename can be parsed as a Go file and has no declarations.
 // It returns false for files that do not exist or cannot be parsed.
+//
+// Generated model files can be hundreds of kilobytes, so only the first 4 KiB are inspected first: if a top-level
+// declaration keyword appears right after the package clause, the file cannot have zero declarations.
 func isPackageClauseOnly(filename string) bool {
+	f, err := os.Open(filename)
+	if err != nil {
+		return false
+	}
+	var prefix [4096]byte
+	n, readErr := io.ReadFull(f, prefix[:])
+	_ = f.Close()
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return false
+	}
+
+	if n < len(prefix) {
+		file, parseErr := parser.ParseFile(token.NewFileSet(), filename, prefix[:n], parser.SkipObjectResolution)
+		if parseErr != nil {
+			return false
+		}
+
+		return len(file.Decls) == 0
+	}
+
+	if hasDeclarationInPrefix(prefix[:n]) {
+		return false
+	}
+
 	file, err := parser.ParseFile(token.NewFileSet(), filename, nil, parser.SkipObjectResolution)
 	if err != nil {
 		return false
 	}
 
 	return len(file.Decls) == 0
+}
+
+func hasDeclarationInPrefix(prefix []byte) bool {
+	fset := token.NewFileSet()
+	var s scanner.Scanner
+	s.Init(fset.AddFile("", fset.Base(), len(prefix)), prefix, nil, 0)
+
+	_, tok, _ := s.Scan()
+	if tok != token.PACKAGE {
+		return false
+	}
+	_, tok, _ = s.Scan()
+	if tok != token.IDENT {
+		return false
+	}
+	_, tok, _ = s.Scan()
+	if tok != token.SEMICOLON {
+		return false
+	}
+	_, tok, _ = s.Scan()
+	switch tok {
+	case token.IMPORT, token.CONST, token.TYPE, token.VAR, token.FUNC:
+		return true
+	default:
+		return false
+	}
 }

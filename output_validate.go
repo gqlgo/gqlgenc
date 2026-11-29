@@ -29,7 +29,14 @@ const maxPackageErrorsInMessage = 3
 //
 // Precondition: the working directory is the base of the output files' relative paths.
 func validateOutputs(cfg *config.Config, cache *packageCache) error {
+	return validateUncheckedOutputs(cfg, cache, nil)
+}
+
+func validateUncheckedOutputs(cfg *config.Config, cache *packageCache, prevalidated map[string]bool) error {
 	for _, output := range outputConfigs(cfg) {
+		if prevalidated[output.Filename] {
+			continue
+		}
 		if err := validateGoFile(output.Filename); err != nil {
 			return fmt.Errorf("%w%s", err, packageLoadErrorsNote(cache))
 		}

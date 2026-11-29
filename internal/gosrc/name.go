@@ -59,6 +59,14 @@ var initialisms = map[string]bool{
 	"GCP":   true,
 }
 
+// minInitialismLen and maxInitialismLen bound the byte/rune length of keys in initialisms,
+// skipping substring conversions on prefixes that cannot match any initialism.
+const (
+	minInitialismLen = 2
+	maxInitialismLen = 5
+	asciiStackBufLen = 64
+)
+
 // ToGo turns a GraphQL name into an exported Go name. It splits the name into words at delimiters (_, -,
 // whitespace) and at transitions from lowercase to uppercase, capitalizes the first letter of each word, and joins
 // them. Initialisms (ID, URL, etc.) stay in all caps.
@@ -71,12 +79,172 @@ func ToGo(name string) string {
 		return "_"
 	}
 
+	if len(name) <= asciiStackBufLen && isASCII(name) {
+		return toGoASCII(name)
+	}
+
 	var goName strings.Builder
+	goName.Grow(len(name))
 	walkWords(name, func(w word) {
 		goName.WriteString(w.goSpelling())
 	})
 
 	return goName.String()
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isDelimiterASCII(b byte) bool {
+	return b == '-' || b == '_' || b == ' ' || (b >= '\t' && b <= '\r')
+}
+
+func isLowerASCII(b byte) bool {
+	return b >= 'a' && b <= 'z'
+}
+
+func isUpperASCII(b byte) bool {
+	return b >= 'A' && b <= 'Z'
+}
+
+func isDigitASCII(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func toUpperASCII(b byte) byte {
+	if isLowerASCII(b) {
+		return b - ('a' - 'A')
+	}
+
+	return b
+}
+
+func toLowerASCII(b byte) byte {
+	if isUpperASCII(b) {
+		return b + ('a' - 'A')
+	}
+
+	return b
+}
+
+func isUniformCaseASCII(b []byte) bool {
+	hasLower, hasUpper := false, false
+	for _, c := range b {
+		if isLowerASCII(c) {
+			hasLower = true
+		} else if isUpperASCII(c) {
+			hasUpper = true
+		}
+		if hasLower && hasUpper {
+			return false
+		}
+	}
+
+	return true
+}
+
+// toGoASCII implements the same word-splitting and casing rules as walkWords + goSpelling on a stack buffer,
+// avoiding []rune and per-character string allocations for ASCII GraphQL names.
+func toGoASCII(name string) string {
+	trimStart := 0
+	for trimStart < len(name) && isDelimiterASCII(name[trimStart]) {
+		trimStart++
+	}
+	trimEnd := len(name)
+	for trimEnd > trimStart && isDelimiterASCII(name[trimEnd-1]) {
+		trimEnd--
+	}
+	if trimStart == trimEnd {
+		return ""
+	}
+
+	var raw [asciiStackBufLen]byte
+	copy(raw[:], name[trimStart:trimEnd])
+	data := raw[:trimEnd-trimStart]
+
+	var out [asciiStackBufLen]byte
+	outLen := 0
+
+	start, i := 0, 0
+	hasInitialism := false
+	for i+1 <= len(data) {
+		endOfWord := false
+		switch {
+		case i+1 == len(data):
+			endOfWord = true
+		case isDelimiterASCII(data[i+1]):
+			endOfWord = true
+			n := 1
+			for i+n+1 < len(data) && isDelimiterASCII(data[i+n+1]) {
+				n++
+			}
+			if i+n+1 < len(data) && isDigitASCII(data[i]) && isDigitASCII(data[i+n+1]) {
+				n--
+			}
+			copy(data[i+1:], data[i+n+1:])
+			data = data[:len(data)-n]
+		case isLowerASCII(data[i]) && !isLowerASCII(data[i+1]):
+			endOfWord = true
+		}
+		i++
+
+		wordBytes := data[start:i]
+		wordLen := len(wordBytes)
+		if !endOfWord {
+			exactInitialism := wordLen >= minInitialismLen && wordLen <= maxInitialismLen && initialisms[string(wordBytes)]
+			if !exactInitialism || isLowerASCII(data[i]) {
+				if exactInitialism {
+					hasInitialism = true
+				}
+
+				continue
+			}
+		}
+
+		isInitialism := false
+		var upperBuf [maxInitialismLen]byte
+		if wordLen >= minInitialismLen && wordLen <= maxInitialismLen {
+			for k, b := range wordBytes {
+				upperBuf[k] = toUpperASCII(b)
+			}
+			upper := string(upperBuf[:wordLen])
+			if initialisms[upper] {
+				if upper == "ID" || upper == "IP" {
+					if rest := data[start:]; wordLen == 2 && !endOfWord && len(rest) > 3 && isUpperASCII(rest[3]) {
+						continue
+					}
+				}
+				hasInitialism = true
+				isInitialism = true
+			}
+		}
+
+		switch {
+		case isInitialism:
+			outLen += copy(out[outLen:], upperBuf[:wordLen])
+		case !hasInitialism && isUniformCaseASCII(wordBytes):
+			out[outLen] = toUpperASCII(wordBytes[0])
+			outLen++
+			for _, b := range wordBytes[1:] {
+				out[outLen] = toLowerASCII(b)
+				outLen++
+			}
+		default:
+			outLen += copy(out[outLen:], wordBytes)
+		}
+
+		hasInitialism = false
+		start = i
+	}
+
+	return string(out[:outLen])
 }
 
 // word is one of the words a name is split into.

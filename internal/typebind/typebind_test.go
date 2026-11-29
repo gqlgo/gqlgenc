@@ -163,6 +163,20 @@ func TestBinder_FindType(t *testing.T) {
 				err: errors.New("package cannot be empty for type: Status"),
 			},
 		},
+		{
+			// Built-in gqlgen scalars resolve directly in memory without loading the graphql package
+			name: "resolves built-in gqlgen scalars in memory without a loaded package",
+			fields: fields{
+				pkgs: map[string]*packages.Package{},
+			},
+			args: args{
+				pkgPath:  "github.com/99designs/gqlgen/graphql",
+				typeName: "Time",
+			},
+			want: want{
+				goType: "time.Time",
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -182,6 +196,85 @@ func TestBinder_FindType(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want.goType, goType); diff != "" {
 				t.Errorf("goType diff(-want +got): %s", diff)
+			}
+		})
+	}
+}
+
+func TestBinder_RegisterGeneratedTypes(t *testing.T) {
+	t.Parallel()
+
+	type args struct {
+		pkg      *types.Package
+		enums    []string
+		structs  []string
+		pkgPath  string
+		typeName string
+	}
+
+	type want struct {
+		goType     string
+		underlying string
+		err        error
+	}
+
+	tests := []struct {
+		name string
+		args args
+		want want
+	}{
+		{
+			name: "resolves a registered generated enum as a string-backed named type",
+			args: args{
+				pkg:      types.NewPackage("example.com/shop/gen", "gen"),
+				enums:    []string{"Status"},
+				structs:  []string{"UserFilter"},
+				pkgPath:  "example.com/shop/gen",
+				typeName: "Status",
+			},
+			want: want{
+				goType:     "example.com/shop/gen.Status",
+				underlying: "string",
+			},
+		},
+		{
+			name: "resolves a registered generated input struct as a struct-backed named type",
+			args: args{
+				pkg:      types.NewPackage("example.com/shop/gen", "gen"),
+				enums:    []string{"Status"},
+				structs:  []string{"UserFilter"},
+				pkgPath:  "example.com/shop/gen",
+				typeName: "UserFilter",
+			},
+			want: want{
+				goType:     "example.com/shop/gen.UserFilter",
+				underlying: "struct{}",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			binder := New()
+			binder.RegisterGeneratedTypes(tt.args.pkg, tt.args.enums, tt.args.structs)
+
+			got, err := binder.FindType(tt.args.pkgPath, tt.args.typeName)
+			if diff := cmp.Diff(tt.want.err, err, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("error diff(-want +got): %s", diff)
+			}
+
+			var goType, underlying string
+			if got != nil {
+				goType = got.String()
+				underlying = got.Underlying().String()
+			}
+			if diff := cmp.Diff(tt.want.goType, goType); diff != "" {
+				t.Errorf("goType diff(-want +got): %s", diff)
+			}
+			if diff := cmp.Diff(tt.want.underlying, underlying); diff != "" {
+				t.Errorf("underlying diff(-want +got): %s", diff)
 			}
 		})
 	}

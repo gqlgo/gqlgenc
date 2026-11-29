@@ -25,32 +25,127 @@ type ResponseType struct {
 	Fields Fields
 }
 
+type possibleTypesKey struct {
+	typeCondition string
+	enclosingName string
+}
+
+type fragmentBindResult struct {
+	typ  gotypes.Type
+	name string
+	ok   bool
+}
+
+type modelTypeKey struct {
+	typeName string
+	nonNull  bool
+}
+
+type modelTypeEntry struct {
+	typ gotypes.Type
+	err error
+}
+
+// modelTypeCache memoizes resolved bound Go types across field leaves and operation variables.
+type modelTypeCache struct {
+	entries map[modelTypeKey]modelTypeEntry
+}
+
+func newModelTypeCache() *modelTypeCache {
+	return &modelTypeCache{entries: map[modelTypeKey]modelTypeEntry{}}
+}
+
+func (c *modelTypeCache) resolve(binder *typebind.Binder, models map[string]string, typeName string, nonNull bool) (gotypes.Type, error) {
+	if c == nil {
+		return resolveModelType(binder, models, typeName, nonNull)
+	}
+
+	key := modelTypeKey{typeName: typeName, nonNull: nonNull}
+	if entry, ok := c.entries[key]; ok {
+		return entry.typ, entry.err
+	}
+
+	typ, err := resolveModelType(binder, models, typeName, nonNull)
+	c.entries[key] = modelTypeEntry{typ: typ, err: err}
+
+	return typ, err
+}
+
+var emptyStructType = gotypes.NewStruct(nil, nil)
+
+type typeOriginKind uint8
+
+const (
+	originOperation typeOriginKind = iota + 1
+	originFragment
+	originField
+	originInlineFragment
+)
+
+type typeNameOrigin struct {
+	kind   typeOriginKind
+	name   string
+	parent string
+}
+
+func (o typeNameOrigin) String() string {
+	switch o.kind {
+	case originOperation:
+		return "operation " + o.name
+	case originFragment:
+		return "fragment " + o.name
+	case originField:
+		return fmt.Sprintf("field %s in %s", o.name, o.parent)
+	case originInlineFragment:
+		return fmt.Sprintf("inline fragment on %s in %s", o.name, o.parent)
+	default:
+		return o.name
+	}
+}
+
 type GoTypeGenerator struct {
-	cfg    *config.Config
-	schema *graphql.Schema
+	cfg      *config.Config
+	schema   *graphql.Schema
+	queryPkg *gotypes.Package
 	// models is the bound Go type ("import/path.TypeName") for each schema type name.
 	models map[string]string
 	binder *typebind.Binder
 	// types is the table of types to generate, keyed by Go type name.
 	types map[string]*ResponseType
 	err   error
-	// typeNameOrigins holds, for each generated type name, a description of the selection that generates the type (claimTypeName).
-	typeNameOrigins map[string]string
+	// typeNameOrigins holds, for each generated type name, the selection that generates the type (claimTypeName).
+	typeNameOrigins map[string]typeNameOrigin
 	// typeNameErr is the first collision where different selections used the same type name. It is reported after err.
 	typeNameErr error
+	// objectTypes caches sorted concrete Object type names per schema definition name.
+	objectTypes map[string][]string
+	// possibleTypes caches narrowed concrete Object type names per (typeCondition, enclosing) pair.
+	possibleTypes map[possibleTypesKey][]string
+	// fragmentTypes caches generated named types of fragments spread more than once.
+	fragmentTypes map[string]gotypes.Type
+	// fragmentBindings caches @goFragment / autobind lookups per fragment name.
+	fragmentBindings map[string]fragmentBindResult
+	// modelTypes caches resolved Go types of leaf scalars and enums.
+	modelTypes *modelTypeCache
 }
 
 // NewGoTypeGenerator creates a GoTypeGenerator. schema is the loaded schema, models are the bindings of schema
 // types, and binder is the binder that resolves bound Go types.
 func NewGoTypeGenerator(cfg *config.Config, schema *graphql.Schema, models map[string]string, binder *typebind.Binder) *GoTypeGenerator {
 	return &GoTypeGenerator{
-		cfg:             cfg,
-		schema:          schema,
-		models:          models,
-		binder:          binder,
-		types:           map[string]*ResponseType{},
-		typeNameOrigins: map[string]string{},
-		typeNameErr:     nil,
+		cfg:              cfg,
+		schema:           schema,
+		queryPkg:         cfg.QueryGen.Pkg(),
+		models:           models,
+		binder:           binder,
+		types:            map[string]*ResponseType{},
+		typeNameOrigins:  map[string]typeNameOrigin{},
+		typeNameErr:      nil,
+		objectTypes:      map[string][]string{},
+		possibleTypes:    map[possibleTypesKey][]string{},
+		fragmentTypes:    map[string]gotypes.Type{},
+		fragmentBindings: map[string]fragmentBindResult{},
+		modelTypes:       newModelTypeCache(),
 	}
 }
 
@@ -63,8 +158,8 @@ func (g *GoTypeGenerator) CreateResponseTypes(operations graphql.OperationList) 
 		// names, operation names not in Go-name form would leave the references dangling.
 		typeName := gosrc.ToGo(operation.Name)
 		fields := g.newFields(typeName, operation.SelectionSet)
-		g.claimTypeName(typeName, "operation "+operation.Name)
-		g.newResponseType(typeName, fields)
+		g.claimTypeName(typeName, typeNameOrigin{kind: originOperation, name: operation.Name})
+		g.newResponseTypeSorted(typeName, fields)
 	}
 
 	if g.err != nil {
@@ -99,7 +194,15 @@ func (g *GoTypeGenerator) newFields(parentTypeName string, selectionSet graphql.
 		fields = append(fields, g.newField(parentTypeName, selection))
 	}
 
-	g.setErr(fields.checkGoNameCollision(parentTypeName))
+	if fields.hasDuplicateGoName() {
+		g.setErr(fields.checkGoNameCollision(parentTypeName))
+
+		return fields.dedupAndSort()
+	}
+
+	slices.SortFunc(fields, func(a, b *Field) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	return fields
 }
@@ -118,6 +221,23 @@ func (g *GoTypeGenerator) newFields(parentTypeName string, selectionSet graphql.
 // The AST is also used to generate the Document sent to the server, so it is not modified; merged selections are
 // returned as copies.
 func mergeSelections(selectionSet graphql.SelectionSet) graphql.SelectionSet {
+	if len(selectionSet) == 0 {
+		return nil
+	}
+	if len(selectionSet) == 1 {
+		if sel, ok := selectionSet[0].(*graphql.InlineFragment); ok {
+			if resolved := inlineFragmentOnEnclosingType(sel); resolved != sel {
+				return graphql.SelectionSet{resolved}
+			}
+		}
+
+		return selectionSet
+	}
+
+	if !needsSelectionMerge(selectionSet) {
+		return selectionSet
+	}
+
 	// Collect the field selections with the same response key, in order of appearance. How conditions
 	// (@skip / @include) are handled is decided by looking at all selections with the same key, so they are passed
 	// together rather than two at a time.
@@ -164,6 +284,44 @@ func mergeSelections(selectionSet graphql.SelectionSet) graphql.SelectionSet {
 	}
 
 	return merged
+}
+
+// needsSelectionMerge reports whether selectionSet has duplicate field aliases, duplicate inline fragment type
+// conditions, typeless inline fragments that need resolving, or duplicate fragment spreads. Most selection sets
+// have none of these and can be used as-is without allocating maps.
+func needsSelectionMerge(selectionSet graphql.SelectionSet) bool {
+	const smallSelectionSetLimit = 16
+	if len(selectionSet) > smallSelectionSetLimit {
+		return true
+	}
+
+	for i, sel := range selectionSet {
+		switch a := sel.(type) {
+		case *graphql.Field:
+			for _, prev := range selectionSet[:i] {
+				if b, ok := prev.(*graphql.Field); ok && a.Alias == b.Alias {
+					return true
+				}
+			}
+		case *graphql.InlineFragment:
+			if a.TypeCondition == "" && a.ObjectDefinition != nil {
+				return true
+			}
+			for _, prev := range selectionSet[:i] {
+				if b, ok := prev.(*graphql.InlineFragment); ok && a.TypeCondition == b.TypeCondition {
+					return true
+				}
+			}
+		case *graphql.FragmentSpread:
+			for _, prev := range selectionSet[:i] {
+				if b, ok := prev.(*graphql.FragmentSpread); ok && a.Name == b.Name {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }
 
 // mergeFields returns a copy merging the selections with the same response key (in order of appearance) into one.
@@ -327,9 +485,13 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		if baseType, name, ok := g.fragmentBinding(sel.Definition); ok {
 			return &Field{Name: name, Type: baseType, TypeKind: FragmentSpread, PossibleTypes: nil}
 		}
-		fields := g.newFields(sel.Name, sel.Definition.SelectionSet)
-		g.claimTypeName(sel.Name, "fragment "+sel.Name)
-		namedType := g.newResponseType(sel.Name, fields)
+		namedType, ok := g.fragmentTypes[sel.Name]
+		if !ok {
+			fields := g.newFields(sel.Name, sel.Definition.SelectionSet)
+			g.claimTypeName(sel.Name, typeNameOrigin{kind: originFragment, name: sel.Name})
+			namedType = g.newResponseTypeSorted(sel.Name, fields)
+			g.fragmentTypes[sel.Name] = namedType
+		}
 		return &Field{Name: sel.Name, Type: namedType, TypeKind: FragmentSpread, PossibleTypes: nil}
 	case *graphql.InlineFragment:
 		// Inline fragment branches are also generated as named types. With anonymous structs, Go's type identity
@@ -338,8 +500,8 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		// UserOperation_User_User).
 		typeName := fieldTypeName(parentTypeName, sel.TypeCondition)
 		fields := g.newFields(typeName, sel.SelectionSet)
-		g.claimTypeName(typeName, fmt.Sprintf("inline fragment on %s in %s", sel.TypeCondition, parentTypeName))
-		namedType := g.newResponseType(typeName, fields)
+		g.claimTypeName(typeName, typeNameOrigin{kind: originInlineFragment, name: sel.TypeCondition, parent: parentTypeName})
+		namedType := g.newResponseTypeSorted(typeName, fields)
 		// A branch is filled when the response's __typename is a concrete type satisfying the type condition. A type
 		// condition on an interface / union does not match __typename by name, so the satisfying concrete types are
 		// passed to querygen.
@@ -363,36 +525,94 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 // types that cannot be the value at that position are excluded. For example, `... on Node` inside a field returning
 // File can never be a type that implements Node but not File.
 func (g *GoTypeGenerator) possibleTypeNames(typeCondition string, enclosing *graphql.Definition) []string {
-	schema := g.schema
-	definition, ok := schema.Types[typeCondition]
-	if !ok {
+	if _, ok := g.schema.Types[typeCondition]; !ok {
 		return nil
 	}
 
-	// Compare by name rather than by definition pointer (enclosing is not necessarily the same object as the schema's definition).
-	var enclosingTypeNames map[string]struct{}
+	enclosingName := ""
 	if enclosing != nil {
-		enclosingTypes := schema.GetPossibleTypes(enclosing)
-		enclosingTypeNames = make(map[string]struct{}, len(enclosingTypes))
-		for _, enclosingType := range enclosingTypes {
-			enclosingTypeNames[enclosingType.Name] = struct{}{}
-		}
+		enclosingName = enclosing.Name
 	}
 
-	possibleTypes := schema.GetPossibleTypes(definition)
+	key := possibleTypesKey{typeCondition: typeCondition, enclosingName: enclosingName}
+	if cached, ok := g.possibleTypes[key]; ok {
+		return cached
+	}
+
+	conditionTypes := g.concreteObjectTypeNames(g.schema.Types[typeCondition])
+	if enclosing == nil || enclosing.Name == typeCondition {
+		g.possibleTypes[key] = conditionTypes
+		return conditionTypes
+	}
+
+	enclosingTypes := g.concreteObjectTypeNames(enclosing)
+	narrowed := intersectSortedStrings(conditionTypes, enclosingTypes)
+	g.possibleTypes[key] = narrowed
+
+	return narrowed
+}
+
+// concreteObjectTypeNames returns the sorted Object type names of def, memoized by definition name.
+func (g *GoTypeGenerator) concreteObjectTypeNames(def *graphql.Definition) []string {
+	if def.Kind == graphql.Object {
+		if cached, ok := g.objectTypes[def.Name]; ok {
+			return cached
+		}
+		single := []string{def.Name}
+		g.objectTypes[def.Name] = single
+		return single
+	}
+
+	if cached, ok := g.objectTypes[def.Name]; ok {
+		return cached
+	}
+
+	possibleTypes := g.schema.GetPossibleTypes(def)
 	typeNames := make([]string, 0, len(possibleTypes))
 	for _, possibleType := range possibleTypes {
-		if possibleType.Kind != graphql.Object {
-			continue
+		if possibleType.Kind == graphql.Object {
+			typeNames = append(typeNames, possibleType.Name)
 		}
-		if _, ok := enclosingTypeNames[possibleType.Name]; enclosing != nil && !ok {
-			continue
-		}
-		typeNames = append(typeNames, possibleType.Name)
 	}
 	slices.Sort(typeNames)
+	g.objectTypes[def.Name] = typeNames
 
 	return typeNames
+}
+
+// intersectSortedStrings returns the sorted intersection of two sorted slices a and b (always non-nil).
+// When one slice is tiny (such as a single Object type condition inside a 3,000-member Node interface), binary
+// search avoids scanning the large slice.
+func intersectSortedStrings(a, b []string) []string {
+	if len(a) == 0 || len(b) == 0 {
+		return []string{}
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(a) == 1 {
+		if _, ok := slices.BinarySearch(b, a[0]); ok {
+			return a
+		}
+		return []string{}
+	}
+
+	out := make([]string, 0, len(a))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch strings.Compare(a[i], b[j]) {
+		case -1:
+			i++
+		case 1:
+			j++
+		default:
+			out = append(out, a[i])
+			i++
+			j++
+		}
+	}
+
+	return out
 }
 
 const (
@@ -415,6 +635,15 @@ func pointerize(t gotypes.Type) gotypes.Type {
 }
 
 func (g *GoTypeGenerator) newTypeKindAndGoType(parentTypeName string, sel *graphql.Field) (TypeKind, gotypes.Type) {
+	if len(sel.SelectionSet) == 0 {
+		fieldType := sel.Definition.Type
+		if sel.Name == typenameFieldName {
+			fieldType = &graphql.Type{NamedType: fieldType.NamedType, NonNull: true}
+		}
+		t := scalarGoTypeCached(g.binder, g.models, g.modelTypes, fieldType, g.setErr)
+		return Scalar, t
+	}
+
 	typeName := fieldTypeName(parentTypeName, sel.Alias)
 	fields := g.newFields(typeName, sel.SelectionSet)
 	if len(fields) == 0 {
@@ -422,33 +651,32 @@ func (g *GoTypeGenerator) newTypeKindAndGoType(parentTypeName string, sel *graph
 		if sel.Name == typenameFieldName {
 			fieldType = &graphql.Type{NamedType: fieldType.NamedType, NonNull: true}
 		}
-		t := scalarGoType(g.binder, g.models, fieldType, g.setErr)
+		t := scalarGoTypeCached(g.binder, g.models, g.modelTypes, fieldType, g.setErr)
 		return Scalar, t
 	}
 
 	// Create base type (always non-null) then wrap with list structure
-	g.claimTypeName(typeName, fmt.Sprintf("field %s in %s", sel.Alias, parentTypeName))
-	baseType := g.newResponseType(typeName, fields)
+	g.claimTypeName(typeName, typeNameOrigin{kind: originField, name: sel.Alias, parent: parentTypeName})
+	baseType := g.newResponseTypeSorted(typeName, fields)
 	t := g.newObjectGoType(baseType, sel.Definition.Type)
 	return Object, t
 }
 
-// scalarGoType converts a scalar-like GraphQL type (a leaf scalar/enum in a response, or an Input type of a
+// scalarGoTypeCached converts a scalar-like GraphQL type (a leaf scalar/enum in a response, or an Input type of a
 // variable) into a Go type, preserving the list structure. Lists become slices of the element type, and nullable
-// lists are wrapped in a pointer. The innermost named type is resolved from the model map, and the first resolution
-// error is passed to setErr. It is a shared function used by both GoTypeGenerator (leaves) and OperationGenerator
-// (variables).
-func scalarGoType(binder *typebind.Binder, models map[string]string, t *graphql.Type, setErr func(error)) gotypes.Type {
+// lists are wrapped in a pointer. The innermost named type is resolved from the model map (memoized via cache), and
+// the first resolution error is passed to setErr.
+func scalarGoTypeCached(binder *typebind.Binder, models map[string]string, cache *modelTypeCache, t *graphql.Type, setErr func(error)) gotypes.Type {
 	// Base case: named type (e.g., String, Int, Status)
 	if t.NamedType != "" {
-		goType, err := resolveModelType(binder, models, t.NamedType, t.NonNull)
+		goType, err := cache.resolve(binder, models, t.NamedType, t.NonNull)
 		setErr(err)
 		return goType
 	}
 
 	// List type case
 	if t.Elem != nil {
-		sliceType := gotypes.NewSlice(scalarGoType(binder, models, t.Elem, setErr))
+		sliceType := gotypes.NewSlice(scalarGoTypeCached(binder, models, cache, t.Elem, setErr))
 		if !t.NonNull {
 			return gotypes.NewPointer(sliceType)
 		}
@@ -490,23 +718,23 @@ func (g *GoTypeGenerator) newObjectGoType(baseType gotypes.Type, gqlType *graphq
 	panic(fmt.Sprintf("unexpected GraphQL type structure: %+v", gqlType))
 }
 
-// newResponseType records a type named typeName with fields fields as a type to generate.
+// newResponseTypeSorted records a type named typeName with sorted, deduplicated fields sortedFields as a type to generate.
 // It returns the go/types type used to refer to this type from fields of other types. It is used only for how the
 // reference is written (package qualification, pointers, slices), so its underlying type is an empty struct.
 // The fields are held by ResponseType.
-func (g *GoTypeGenerator) newResponseType(typeName string, fields Fields) gotypes.Type {
-	g.types[typeName] = &ResponseType{Name: typeName, Fields: fields.uniqueByName()}
+func (g *GoTypeGenerator) newResponseTypeSorted(typeName string, sortedFields Fields) gotypes.Type {
+	g.types[typeName] = &ResponseType{Name: typeName, Fields: sortedFields}
 
-	return gotypes.NewNamed(gotypes.NewTypeName(0, g.cfg.QueryGen.Pkg(), typeName, nil), gotypes.NewStruct(nil, nil), nil)
+	return gotypes.NewNamed(gotypes.NewTypeName(0, g.queryPkg, typeName, nil), emptyStructType, nil)
 }
 
-// claimTypeName records the generated type name typeName as used by origin (a description of the selection that
-// generates the type). If a different origin already uses the same name, the first collision is kept in
-// typeNameErr. Allowing collisions would either declare a type with the same name twice, producing code that does
-// not compile (types of an operation and a fragment), or let the later type overwrite the earlier one so that the
-// earlier selection's fields are dropped from the generated type (types with the same key in g.types).
+// claimTypeName records the generated type name typeName as used by origin (the selection that generates the type).
+// If a different origin already uses the same name, the first collision is kept in typeNameErr. Allowing collisions
+// would either declare a type with the same name twice, producing code that does not compile (types of an operation
+// and a fragment), or let the later type overwrite the earlier one so that the earlier selection's fields are dropped
+// from the generated type (types with the same key in g.types).
 // The same origin using the same name, as when the same fragment is spread multiple times, is not a collision.
-func (g *GoTypeGenerator) claimTypeName(typeName, origin string) {
+func (g *GoTypeGenerator) claimTypeName(typeName string, origin typeNameOrigin) {
 	existing, ok := g.typeNameOrigins[typeName]
 	if !ok {
 		g.typeNameOrigins[typeName] = origin
@@ -611,21 +839,41 @@ func (g *GoTypeGenerator) autobindFragment(fragmentName string) (gotypes.Type, s
 // An explicit @goFragment(type:) directive takes precedence; otherwise it tries a name match via autobind. If
 // neither applies, it returns ok=false and the caller generates the type.
 func (g *GoTypeGenerator) fragmentBinding(def *graphql.FragmentDefinition) (gotypes.Type, string, bool) {
+	if cached, ok := g.fragmentBindings[def.Name]; ok {
+		return cached.typ, cached.name, cached.ok
+	}
+
 	if baseType, name, ok := g.boundGoType(def.Directives); ok {
+		g.fragmentBindings[def.Name] = fragmentBindResult{typ: baseType, name: name, ok: true}
 		return baseType, name, true
 	}
 
-	return g.autobindFragment(def.Name)
+	baseType, name, ok := g.autobindFragment(def.Name)
+	g.fragmentBindings[def.Name] = fragmentBindResult{typ: baseType, name: name, ok: ok}
+
+	return baseType, name, ok
 }
 
 // fieldTypeName builds the generated subtype name. Query response types are
 // always exported, so the parent name is upper-cased.
 func fieldTypeName(parentTypeName, fieldName string) string {
-	return fmt.Sprintf("%s_%s", firstUpper(parentTypeName), gosrc.ToGo(fieldName))
+	return firstUpper(parentTypeName) + "_" + gosrc.ToGo(fieldName)
 }
 
 func firstUpper(s string) string {
 	if len(s) == 0 {
+		return s
+	}
+	if b := s[0]; b < 0x80 {
+		if b >= 'A' && b <= 'Z' {
+			return s
+		}
+		if b >= 'a' && b <= 'z' {
+			buf := make([]byte, len(s))
+			buf[0] = b - ('a' - 'A')
+			copy(buf[1:], s[1:])
+			return string(buf)
+		}
 		return s
 	}
 	r := []rune(s)
@@ -681,7 +929,7 @@ func (r *Field) IsFragment() bool {
 
 type Fields []*Field
 
-func (fs Fields) uniqueByName() Fields {
+func (fs Fields) dedupAndSort() Fields {
 	// Different selection names can collide on the Go field name, so keep one per Go name
 	// (a Go struct cannot have two fields with the same name; checkGoNameCollision reports collisions as errors).
 	fieldMapByName := make(map[string]*Field, len(fs))
@@ -693,6 +941,32 @@ func (fs Fields) uniqueByName() Fields {
 	})
 }
 
+func (fs Fields) hasDuplicateGoName() bool {
+	const smallFieldsLimit = 16
+	if len(fs) <= smallFieldsLimit {
+		for i, f := range fs {
+			name := f.GoName()
+			for _, prev := range fs[:i] {
+				if prev.GoName() == name {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	seen := make(map[string]struct{}, len(fs))
+	for _, f := range fs {
+		name := f.GoName()
+		if _, ok := seen[name]; ok {
+			return true
+		}
+		seen[name] = struct{}{}
+	}
+
+	return false
+}
+
 // checkGoNameCollision detects collisions where different selections convert to the same Go field name
 // (e.g. foo_bar and fooBar both become FooBar). Selections of different kinds (field, inline fragment, fragment
 // spread) are treated as different selections even with the same name (e.g. a field aliased Item and
@@ -700,9 +974,13 @@ func (fs Fields) uniqueByName() Fields {
 // selections from the generated type. A collision can only be resolved in the query, by adding an alias or renaming
 // a fragment, so it is reported as an error.
 func (fs Fields) checkGoNameCollision(parentTypeName string) error {
+	if !fs.hasDuplicateGoName() {
+		return nil
+	}
+
 	selectionsByGoName := make(map[string][]string, len(fs))
 	for _, field := range fs {
-		goName := gosrc.ToGo(field.Name)
+		goName := field.GoName()
 		selection := field.selectionLabel()
 		if !slices.Contains(selectionsByGoName[goName], selection) {
 			selectionsByGoName[goName] = append(selectionsByGoName[goName], selection)

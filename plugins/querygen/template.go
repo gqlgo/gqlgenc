@@ -11,23 +11,19 @@ package querygen
 
 import (
 	"bytes"
-	_ "embed" // used to load template file
 	"errors"
 	"fmt"
 	"slices"
-	"text/template"
 
 	"github.com/Yamashou/gqlgenc/v3/codegen"
 	"github.com/Yamashou/gqlgenc/v3/config"
 	"github.com/Yamashou/gqlgenc/v3/internal/gosrc"
 )
 
-//go:embed template.tmpl
-var templateText string
-
 // Generate writes the response types responseTypes and the operations' Document constants to the configured
-// generate.query.file. The code for each type is built by genCode.
-func Generate(cfg *config.Config, operations []*codegen.Operation, responseTypes []*codegen.ResponseType) error {
+// generate.query.file. It returns prevalidated=true when the output was written via the pre-formatted fast path
+// and is guaranteed to be syntactically valid Go.
+func Generate(cfg *config.Config, operations []*codegen.Operation, responseTypes []*codegen.ResponseType) (bool, error) {
 	imports := gosrc.NewImports(cfg.QueryGen.ImportPath)
 
 	// UnmarshalJSONFrom / MarshalJSONTo refer to the following packages by name. Import them if at least one such
@@ -39,31 +35,44 @@ func Generate(cfg *config.Config, operations []*codegen.Operation, responseTypes
 			imports.Reserve("encoding/json/v2", "json"),
 			imports.Reserve("github.com/Yamashou/gqlgenc/v3/client", "client"),
 		); err != nil {
-			return fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
+			return false, fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
 		}
 	}
 
-	tmpl, err := template.New("querygen").Funcs(template.FuncMap{
-		"go": gosrc.ToGo,
-		"genCode": func(responseType *codegen.ResponseType) string {
-			return genCode(responseType, cfg.GenerateGetters, imports)
-		},
-	}).Parse(templateText)
-	if err != nil {
-		return fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
-	}
-
 	var body bytes.Buffer
-	if err := tmpl.Execute(&body, map[string]any{
-		"ResponseTypes": responseTypes,
-		"Operations":    operations,
-	}); err != nil {
-		return fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
+	body.Grow(estimateBodySize(responseTypes, operations, cfg.GenerateGetters))
+	valid := writeBody(&body, responseTypes, operations, cfg.GenerateGetters, imports) && gosrc.IsValidIdent(cfg.QueryGen.Package)
+
+	if valid {
+		if err := gosrc.WriteFormattedFile(cfg.QueryGen.Filename, cfg.QueryGen.Package, imports, body.Bytes()); err != nil {
+			return false, fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
+		}
+
+		return true, nil
 	}
 
 	if err := gosrc.WriteFile(cfg.QueryGen.Filename, cfg.QueryGen.Package, imports, body.Bytes()); err != nil {
-		return fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
+		return false, fmt.Errorf("%s generating failed: %w", cfg.QueryGen.Filename, err)
 	}
 
-	return nil
+	return false, nil
+}
+
+func estimateBodySize(responseTypes []*codegen.ResponseType, operations []*codegen.Operation, generateGetters bool) int {
+	size := 64
+	perField := 64
+	if generateGetters {
+		perField = 176
+	}
+	for _, rt := range responseTypes {
+		size += 48 + len(rt.Name) + len(rt.Fields)*perField
+		if hasFragment(rt) {
+			size += 1280 + len(rt.Name)*8
+		}
+	}
+	for _, op := range operations {
+		size += 40 + len(op.Name) + len(op.Document)
+	}
+
+	return size
 }

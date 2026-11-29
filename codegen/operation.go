@@ -14,28 +14,39 @@ import (
 
 type OperationGenerator struct {
 	// models is the bound Go type ("import/path.TypeName") for each schema type name.
-	models map[string]string
-	binder *typebind.Binder
-	err    error
+	models     map[string]string
+	binder     *typebind.Binder
+	modelTypes *modelTypeCache
+	err        error
 }
 
 // NewOperationGenerator creates an OperationGenerator. models are the bindings of schema types, and binder is the
 // binder that resolves bound Go types.
 func NewOperationGenerator(models map[string]string, binder *typebind.Binder) *OperationGenerator {
 	return &OperationGenerator{
-		models: models,
-		binder: binder,
-		err:    nil,
+		models:     models,
+		binder:     binder,
+		modelTypes: newModelTypeCache(),
+		err:        nil,
 	}
 }
 
 func (g *OperationGenerator) CreateOperations(queryDocument *graphql.QueryDocument, operationQueryDocuments []*graphql.QueryDocument) ([]*Operation, error) {
 	queryDocumentsMap := queryDocumentMapByOperationName(operationQueryDocuments)
+	fragmentDocs := make(map[*graphql.FragmentDefinition]string, len(queryDocument.Fragments))
+	var fmtBuf bytes.Buffer
 
 	operations := make([]*Operation, 0, len(queryDocument.Operations))
 	for _, operation := range queryDocument.Operations {
 		args := g.operationArguments(operation.VariableDefinitions)
-		operations = append(operations, newOperation(operation, queryDocumentsMap[operation.Name], args))
+		doc := formatOperationDocument(&fmtBuf, queryDocumentsMap[operation.Name], fragmentDocs)
+		operations = append(operations, &Operation{
+			Name:                operation.Name,
+			Document:            doc,
+			Kind:                operationKind(operation.Operation),
+			Args:                args,
+			VariableDefinitions: operation.VariableDefinitions,
+		})
 	}
 
 	if g.err != nil {
@@ -50,7 +61,7 @@ func (g *OperationGenerator) operationArguments(variableDefinitions graphql.Vari
 	for _, v := range variableDefinitions {
 		argumentTypes = append(argumentTypes, &OperationArgument{
 			Variable: v.Variable,
-			Type:     scalarGoType(g.binder, g.models, v.Type, g.setErr),
+			Type:     scalarGoTypeCached(g.binder, g.models, g.modelTypes, v.Type, g.setErr),
 			// A variable with a default value can be omitted even if its type is non-null (the server then uses the
 			// default). Generating it as the plain type would always send a value, so the default could not be used.
 			Omittable: !v.Type.NonNull || v.DefaultValue != nil,
@@ -95,16 +106,6 @@ type OperationArgument struct {
 	Omittable bool
 }
 
-func newOperation(operation *graphql.OperationDefinition, queryDocument *graphql.QueryDocument, args []*OperationArgument) *Operation {
-	return &Operation{
-		Name:                operation.Name,
-		Document:            formattedDocument(queryDocument),
-		Kind:                operationKind(operation.Operation),
-		Args:                args,
-		VariableDefinitions: operation.VariableDefinitions,
-	}
-}
-
 // operationKind maps a GraphQL operation type to the client marker type name.
 func operationKind(op graphql.Operation) string {
 	switch op {
@@ -117,15 +118,62 @@ func operationKind(op graphql.Operation) string {
 	}
 }
 
-// formattedDocument turns the query document into a minified single-line string.
+// formatOperationDocument turns the per-operation query document into a minified single-line string, caching each
+// formatted fragment definition so fragments shared across operations are formatted only once.
 // WithCompacted + WithIndent("") removes indentation and redundant whitespace, and the remaining newlines appear
 // only between tokens (newlines inside string literals are escaped), so replacing them with spaces minifies safely.
-func formattedDocument(queryDocument *graphql.QueryDocument) string {
-	var buf bytes.Buffer
-	astFormatter := formatter.NewFormatter(&buf, formatter.WithCompacted(), formatter.WithIndent(""))
+func formatOperationDocument(buf *bytes.Buffer, queryDocument *graphql.QueryDocument, fragmentDocs map[*graphql.FragmentDefinition]string) string {
+	if queryDocument == nil {
+		return ""
+	}
+	if queryDocument.Comment != nil || len(queryDocument.Fragments) == 0 {
+		return formatMinified(buf, queryDocument)
+	}
+
+	opDoc := formatMinified(buf, &graphql.QueryDocument{Operations: queryDocument.Operations})
+	totalLen := len(opDoc)
+	parts := make([]string, 0, len(queryDocument.Fragments))
+	for _, frag := range queryDocument.Fragments {
+		fragDoc, ok := fragmentDocs[frag]
+		if !ok {
+			fragDoc = formatMinified(buf, &graphql.QueryDocument{Fragments: graphql.FragmentDefinitionList{frag}})
+			fragmentDocs[frag] = fragDoc
+		}
+		if fragDoc != "" {
+			parts = append(parts, fragDoc)
+			totalLen += 1 + len(fragDoc)
+		}
+	}
+	if len(parts) == 0 {
+		return opDoc
+	}
+
+	var out strings.Builder
+	out.Grow(totalLen)
+	out.WriteString(opDoc)
+	for _, part := range parts {
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(part)
+	}
+
+	return out.String()
+}
+
+func formatMinified(buf *bytes.Buffer, queryDocument *graphql.QueryDocument) string {
+	buf.Reset()
+	astFormatter := formatter.NewFormatter(buf, formatter.WithCompacted(), formatter.WithIndent(""))
 	astFormatter.FormatQueryDocument(queryDocument)
 
-	return strings.ReplaceAll(strings.TrimSpace(buf.String()), "\n", " ")
+	raw := bytes.TrimSpace(buf.Bytes())
+	for i, b := range raw {
+		if b == '\n' {
+			raw[i] = ' '
+		}
+	}
+
+	return string(raw)
 }
 
 // StripGoFragmentDirectives removes @goFragment directives from the AST.
