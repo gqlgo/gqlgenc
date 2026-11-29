@@ -74,7 +74,7 @@ enum CellColor {
 func TestLoad(t *testing.T) {
 	t.Parallel()
 
-	// testdata/query のクエリが参照するスキーマ
+	// The schema referred to by the queries in testdata/query
 	schema := gqlparser.MustLoadSchema(&ast.Source{Input: `
 type Query {
 	todos: [Todo!]!
@@ -107,9 +107,9 @@ input NewTodo {
 	}
 
 	type want struct {
-		// operationNames は、すべてのオペレーションを持つドキュメントの、オペレーションの名前
+		// operationNames are the operation names in the document that has all operations
 		operationNames []string
-		// documentOperationNames は、オペレーションごとのドキュメントが持つオペレーションの名前
+		// documentOperationNames are the operation names in each per-operation document
 		documentOperationNames [][]string
 		err                    error
 	}
@@ -120,7 +120,7 @@ input NewTodo {
 		want want
 	}{
 		{
-			name: "クエリのファイルを読み込み、オペレーションごとのドキュメントに分ける",
+			name: "reads the query files and splits them into a document per operation",
 			args: args{
 				queryFiles: []string{"testdata/query/todos.graphql"},
 			},
@@ -130,7 +130,7 @@ input NewTodo {
 			},
 		},
 		{
-			name: "複数のファイルのオペレーションを1つのドキュメントにまとめる",
+			name: "combines the operations of several files into one document",
 			args: args{
 				queryFiles: []string{"testdata/query/todos.graphql", "testdata/query/create_todo.graphql"},
 			},
@@ -140,8 +140,8 @@ input NewTodo {
 			},
 		},
 		{
-			// 境界値: グロブに一致するファイルが無い
-			name: "クエリのファイルが無ければ、オペレーションの無いドキュメントを返す",
+			// Boundary: no file matches the glob
+			name: "returns a document without operations when there are no query files",
 			args: args{
 				queryFiles: []string{},
 			},
@@ -151,7 +151,7 @@ input NewTodo {
 			},
 		},
 		{
-			name: "構文エラーのあるクエリはエラー",
+			name: "a query with a syntax error is an error",
 			args: args{
 				queryFiles: []string{"testdata/query/syntax_error.graphql"},
 			},
@@ -160,7 +160,7 @@ input NewTodo {
 			},
 		},
 		{
-			name: "スキーマに無いフィールドを選択するクエリはエラー",
+			name: "a query selecting a field not in the schema is an error",
 			args: args{
 				queryFiles: []string{"testdata/query/invalid_query.graphql"},
 			},
@@ -222,8 +222,8 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 		want want
 	}{
 		{
-			// レスポンスのセレクションセットで参照されたenumを収集する
-			name: "レスポンスフィールドで使用されているenumが収集される",
+			// Collects enums referred to in the response selection set
+			name: "collects enums used in response fields",
 			args: args{
 				query: `
 					mutation CreateMany($todos: NewTodos!) {
@@ -242,8 +242,8 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 			},
 		},
 		{
-			// オペレーション引数の変数定義からenumを収集する
-			name: "オペレーション引数としてのみ使用されているenumが収集される",
+			// Collects enums from the variable definitions of operation arguments
+			name: "collects enums used only as operation arguments",
 			args: args{
 				query: `
 					query GetBySortOrder($order: SortOrder!) {
@@ -258,8 +258,8 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 			},
 		},
 		{
-			// 変数定義のInput型はネストしたInput型も再帰的に収集する
-			name: "変数定義のInput型が再帰的に収集される",
+			// For Input types in variable definitions, nested Input types are collected recursively too
+			name: "collects Input types in variable definitions recursively",
 			args: args{
 				query: `
 					mutation CreateMany($todos: NewTodos!) {
@@ -277,8 +277,8 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 			},
 		},
 		{
-			// フラグメント内のセレクションセットも辿ってenumを収集する
-			name: "フラグメントスプレッド内で使用されているenumが収集される",
+			// Also follows selection sets inside fragments to collect enums
+			name: "collects enums used inside fragment spreads",
 			args: args{
 				query: `
 					fragment TodoFields on Todo {
@@ -300,9 +300,9 @@ func TestTypesFromQueryDocuments(t *testing.T) {
 			},
 		},
 		{
-			// 入れ子リスト [[CellInput!]!] の要素型 (CellInput とその enum CellColor) も
-			// 再帰的に収集する。1 段だけ剥がす実装だと要素型が漏れて生成されない。
-			name: "入れ子リストのInput型の要素型が再帰的に収集される",
+			// The element types of the nested list [[CellInput!]!] (CellInput and its enum CellColor) are also
+			// collected recursively. An implementation that unwraps only one level misses the element types.
+			name: "collects the element types of Input types in nested lists recursively",
 			args: args{
 				query: `
 					mutation SetMatrix($matrix: MatrixInput!) {
@@ -368,7 +368,7 @@ type Todo {
 }
 `
 
-// collectFieldNames は選択セット直下の Field 名を順に返す。
+// collectFieldNames returns the names of the Fields directly under the selection set, in order.
 func collectFieldNames(selectionSet ast.SelectionSet) []string {
 	var names []string
 	for _, selection := range selectionSet {
@@ -396,8 +396,8 @@ func TestInjectTypenames(t *testing.T) {
 		want want
 	}{
 		{
-			// インラインフラグメントがあり __typename が無い → 先頭に __typename を注入する
-			name: "インラインフラグメントに__typenameが自動注入される",
+			// There are inline fragments and no __typename → __typename is injected at the beginning
+			name: "injects __typename for inline fragments",
 			args: args{
 				query: `
 					query GetNode {
@@ -414,8 +414,8 @@ func TestInjectTypenames(t *testing.T) {
 			},
 		},
 		{
-			// 既に __typename がある → 重複させない
-			name: "既に__typenameがある場合は重複しない",
+			// __typename is already there → it is not duplicated
+			name: "does not duplicate __typename when it is already there",
 			args: args{
 				query: `
 					query GetNode {
@@ -432,8 +432,8 @@ func TestInjectTypenames(t *testing.T) {
 			},
 		},
 		{
-			// インラインフラグメントが無い → __typename を注入しない
-			name: "インラインフラグメントが無い場合は注入しない",
+			// No inline fragments → __typename is not injected
+			name: "does not inject when there are no inline fragments",
 			args: args{
 				query: `
 					query GetNode {
@@ -459,7 +459,7 @@ func TestInjectTypenames(t *testing.T) {
 				t.Fatalf("QueryDocument() error = %v", err)
 			}
 
-			// node フィールドの選択セットを取り出す
+			// Take the selection set of the node field
 			var nodeSelectionSet ast.SelectionSet
 			for _, selection := range queryDocument.Operations[0].SelectionSet {
 				if field, ok := selection.(*ast.Field); ok && field.Name == "node" {
@@ -489,8 +489,8 @@ func TestInjectGoFragmentDirective(t *testing.T) {
 		want   want
 	}{
 		{
-			// スキーマに gqlgen の @goModel があっても @goFragment を別途注入する
-			name: "既存の@goModel定義があっても@goFragmentを注入する",
+			// Even if the schema has gqlgen's @goModel, @goFragment is injected separately
+			name: "injects @goFragment even when @goModel is already defined",
 			schema: `
 				directive @goModel(model: String) on OBJECT | INPUT_OBJECT
 				type Query { node: Node }
@@ -503,8 +503,8 @@ func TestInjectGoFragmentDirective(t *testing.T) {
 			},
 		},
 		{
-			// @goFragment が未宣言 → 定義ごと注入する
-			name: "@goFragmentが未宣言なら定義を注入する",
+			// @goFragment is not declared → the definition is injected
+			name: "injects the definition when @goFragment is not declared",
 			schema: `
 				type Query { node: Node }
 				interface Node { id: ID! }
@@ -559,8 +559,8 @@ func TestQueryDocument_DuplicateGoOperationName(t *testing.T) {
 		want want
 	}{
 		{
-			// getTodos と GetTodos はどちらも Go 名が GetTodos になり衝突する → エラー
-			name: "Go名が衝突するオペレーションはエラー",
+			// getTodos and GetTodos both get the Go name GetTodos and collide → an error
+			name: "operations whose Go names collide are an error",
 			args: args{
 				query: `
 					query getTodos { todos { id } }
@@ -572,8 +572,8 @@ func TestQueryDocument_DuplicateGoOperationName(t *testing.T) {
 			},
 		},
 		{
-			// Go 名が衝突しなければエラーにならない
-			name: "Go名が衝突しなければエラーにならない",
+			// No error when the Go names do not collide
+			name: "no error when the Go names do not collide",
 			args: args{
 				query: `
 					query GetTodos { todos { id } }

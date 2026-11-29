@@ -10,12 +10,12 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// introspectionQueryErrors は、document を introspection のスキーマに対して検証し、検証エラーの文面を返す。
-// 妥当なクエリなら "" を返す。
+// introspectionQueryErrors validates document against the introspection schema and returns the text of the
+// validation errors. It returns "" for a valid query.
 func introspectionQueryErrors(t *testing.T, document string) string {
 	t.Helper()
 
-	// introspection の型 (__Schema・__Type など) は、gqlparser が組み込みのスキーマとして足す
+	// gqlparser adds the introspection types (__Schema, __Type, and so on) as a built-in schema
 	schema := gqlparser.MustLoadSchema(&ast.Source{Input: "type Query { test: Boolean }"})
 
 	_, errs := gqlparser.LoadQueryWithRules(schema, document, nil)
@@ -26,7 +26,7 @@ func introspectionQueryErrors(t *testing.T, document string) string {
 func TestNewQuery(t *testing.T) {
 	t.Parallel()
 
-	// part は、1つの capability が Introspection に対して変える部分
+	// part is the part of Introspection that one capability changes
 	type part struct {
 		from string
 		to   string
@@ -53,7 +53,7 @@ func TestNewQuery(t *testing.T) {
 		to:   "          description\n          isRepeatable\n          locations",
 	}
 
-	// queryWith は、Introspection に1回だけ現れる各 part の from を to に置き換えたクエリを返す
+	// queryWith returns the query with from replaced by to for each part, each appearing exactly once in Introspection
 	queryWith := func(parts ...part) string {
 		query := Introspection
 		for _, p := range parts {
@@ -71,7 +71,7 @@ func TestNewQuery(t *testing.T) {
 	}
 
 	type want struct {
-		// query は組み立てたクエリ。Introspection から、capability に対応する部分だけが変わる
+		// query is the built query. Only the parts for the capabilities differ from Introspection
 		query string
 	}
 
@@ -81,37 +81,37 @@ func TestNewQuery(t *testing.T) {
 		want want
 	}{
 		{
-			name: "capability が無ければ Introspection と同じクエリになる",
+			name: "without capabilities the query is the same as Introspection",
 			args: args{capabilities: Capabilities{}},
 			want: want{query: queryWith()},
 		},
 		{
-			name: "FieldArgumentDeprecation はフィールドの引数に includeDeprecated を足す",
+			name: "FieldArgumentDeprecation adds includeDeprecated to field arguments",
 			args: args{capabilities: Capabilities{FieldArgumentDeprecation: true}},
 			want: want{query: queryWith(fieldArguments)},
 		},
 		{
-			name: "InputFieldDeprecation は input フィールドに includeDeprecated を足す",
+			name: "InputFieldDeprecation adds includeDeprecated to input fields",
 			args: args{capabilities: Capabilities{InputFieldDeprecation: true}},
 			want: want{query: queryWith(inputFields)},
 		},
 		{
-			name: "DirectiveArgumentDeprecation はディレクティブの引数に includeDeprecated を足す",
+			name: "DirectiveArgumentDeprecation adds includeDeprecated to directive arguments",
 			args: args{capabilities: Capabilities{DirectiveArgumentDeprecation: true}},
 			want: want{query: queryWith(directiveArguments)},
 		},
 		{
-			name: "InputValueDeprecation は引数と input フィールドの isDeprecated と deprecationReason を足す",
+			name: "InputValueDeprecation adds isDeprecated and deprecationReason to arguments and input fields",
 			args: args{capabilities: Capabilities{InputValueDeprecation: true}},
 			want: want{query: queryWith(inputValueDeprecation)},
 		},
 		{
-			name: "RepeatableDirective はディレクティブの isRepeatable を足す",
+			name: "RepeatableDirective adds isRepeatable to directives",
 			args: args{capabilities: Capabilities{RepeatableDirective: true}},
 			want: want{query: queryWith(repeatableDirective)},
 		},
 		{
-			name: "すべての capability があれば、すべての部分を足す",
+			name: "with all capabilities, all parts are added",
 			args: args{capabilities: Capabilities{
 				FieldArgumentDeprecation:     true,
 				InputFieldDeprecation:        true,
@@ -133,7 +133,7 @@ func TestNewQuery(t *testing.T) {
 				t.Errorf("query diff(-want +got): %s", diff)
 			}
 
-			// どの capability の組み合わせでも、introspection のスキーマに対して妥当なクエリになる
+			// Every combination of capabilities gives a valid query against the introspection schema
 			if diff := cmp.Diff("", introspectionQueryErrors(t, got)); diff != "" {
 				t.Errorf("query validation errors diff(-want +got): %s", diff)
 			}

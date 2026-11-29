@@ -8,17 +8,17 @@ import (
 
 type UserID string
 
-// UnmarshalGQL はGraphQLの値をDraftOrderIDに変換する。
+// UnmarshalGQL converts a GraphQL value to a UserID.
 func (u *UserID) UnmarshalGQL(v any) error {
 	str, ok := v.(string)
 	if !ok {
-		return fmt.Errorf("%vは文字列である必要があります", v)
+		return fmt.Errorf("%v must be a string", v)
 	}
 	*u = UserID(str)
 	return nil
 }
 
-// MarshalGQL はUserIDをGraphQLの値に変換する。
+// MarshalGQL converts a UserID to a GraphQL value.
 func (u UserID) MarshalGQL(w io.Writer) {
 	fmt.Fprint(w, strconv.Quote(string(u)))
 }

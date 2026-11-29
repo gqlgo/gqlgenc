@@ -1,75 +1,75 @@
-# 仕様
-encoding/json は汎用 JSON 向けの最低限のマッピングを行うライブラリ、graphqljson は GraphQL レスポンス特有の構造、タグ、未知フィールド保持といった文脈を理解して構造体へ落とし込むアダプタ、という違いがあります。
-- 前提構造
-    標準 encoding/json は「任意の JSON 文書」をそのまま扱いますが、graphqljson は GraphQL レスポンス専用です。data を起点に、クエリで指定したフィールド（エイリアス含む）が階層
-    構造で現れることを前提にしています。
-- フィールド解決
-  encoding/json は json:"name" タグだけを見ます。GraphQL では同じオブジェクトに複数のフラグメントや匿名埋め込み（... on Type）が重なり得るため、graphqljson は
-  graphql:"alias:name" タグや匿名埋め込みを解析して複数の構造体フィールドへ値を配布します。
-- タグの意味合い
-  encoding/json ではタグが「JSON のキー名＝代入先」という単純な関係ですが、graphqljson では GraphQL のフィールド名、エイリアス、JSON タグ（json:"name"）、そして今回追加した
-  json:",unknown" のような補助タグを総合的に判断してマッピングします。
-- GraphQL 固有の制約
-  GraphQL が定義する NonNull/Nullable、インタフェース／フラグメントのような制約を想定したエラー処理や探索ロジックを組み込んでいるのが graphqljson の特徴です。標準 encoding/
-  json はこうした前提を持たないため、GraphQL レスポンスをそのままデコードすると必要なフィールドが見つからなかったり、フラグメントを区別できなかったりします。
+# Specification
+encoding/json is a library that does a minimal mapping for general-purpose JSON, while graphqljson is an adapter that understands the context of GraphQL responses (their structure, tags, and keeping unknown fields) and maps them into structs.
+- Assumed structure
+    The standard encoding/json handles "any JSON document" as is, but graphqljson is dedicated to GraphQL responses. It assumes that, starting from data, the fields specified in the query
+    (including aliases) appear in a hierarchy.
+- Field resolution
+  encoding/json looks only at the json:"name" tag. In GraphQL, several fragments and anonymous embeddings (... on Type) can overlap on the same object, so graphqljson parses
+  graphql:"alias:name" tags and anonymous embeddings and distributes values to several struct fields.
+- Meaning of tags
+  In encoding/json a tag has the simple meaning "JSON key name = destination", but graphqljson maps by considering together the GraphQL field name, the alias, the JSON tag (json:"name"),
+  and auxiliary tags such as the newly added json:",unknown".
+- GraphQL-specific constraints
+  graphqljson builds in error handling and lookup logic that assume the constraints GraphQL defines, such as NonNull/Nullable and interfaces/fragments. The standard encoding/
+  json has no such assumptions, so decoding a GraphQL response with it as is can miss needed fields or fail to tell fragments apart.
 
-## encoding/json/jsontext の整理
+## Notes on encoding/json/jsontext
 
-- 役割は「JSON 構文レイヤ」のストリーム処理。Go 1.27 で標準ライブラリに追加され、従来の encoding/json とは別にトークン／値のやり取りだけを担当します。
-- 主役は Decoder / Encoder。Decoder.ReadToken と Decoder.ReadValue が状態遷移を維持しながらトークン列を検証します。オフセット (InputOffset) を取れるので、エラーメッセージに
-  「バイト N」でと出せる仕組みです。
-- トークンは Token.Kind() が '{' や '"' など JSON 先頭文字の正規化結果を返し、値全体は Value（[]byte のラッパー）です。Value には Format/Canonicalize などの整形 API、
-  AppendFormat 等のユーティリティが揃っています。
-- Options（実体は jsonopts.Options）で構文の許容範囲を制御。AllowDuplicateNames、AllowInvalidUTF8、ReorderRawObjects、WithIndent などが、IO レベルの NewDecoder/NewEncoder に
-  渡せるパラメータです。
-- 生トークン・値を扱うので、今回の graphqljson 実装では jsontext.NewDecoder でレスポンスを舐めて ReadToken でキー、ReadValue で生バイトを抜き出し、フィールド割り当て時にその
-  まま再帰処理に渡す構成がしやすくなりました。
+- Its role is stream processing at the "JSON syntax layer". It was added to the standard library in Go 1.27 and, separately from the existing encoding/json, handles only the exchange of tokens and values.
+- The main types are Decoder / Encoder. Decoder.ReadToken and Decoder.ReadValue validate the token sequence while keeping the state transitions. Since the offset (InputOffset) is available, error messages
+  can say "at byte N".
+- Token.Kind() returns the normalized leading JSON character, such as '{' or '"', and a whole value is a Value (a wrapper of []byte). Value comes with formatting APIs such as Format/Canonicalize,
+  and utilities such as AppendFormat.
+- Options (actually jsonopts.Options) control how permissive the syntax is. AllowDuplicateNames, AllowInvalidUTF8, ReorderRawObjects, WithIndent and so on are parameters that can be passed to
+  NewDecoder/NewEncoder at the IO level.
+- Because it handles raw tokens and values, in this graphqljson implementation it became easy to scan the response with jsontext.NewDecoder, extract keys with ReadToken and raw bytes with ReadValue,
+  and pass them as is to the recursive processing when assigning fields.
 
-## encoding/json/v2 の整理
+## Notes on encoding/json/v2
 
-- こちらは「JSON セマンティックレイヤ」。同じく Go 1.27 で追加され、Marshal/Unmarshal など従来 API と互換の関数群を提供しつつ、挙動は v1 から刷新されています。
-- 重要ポイントは Options。DefaultOptionsV2() が安全寄りのデフォルトで、RejectUnknownMembers、MatchCaseInsensitiveNames、StringifyNumbers、FormatNilSliceAsNull などを組み合わ
-  せて意味付けを切り換えます。jsontext.Options と合成できるので、構文レイヤとセマンティックレイヤを別々にカスタマイズ可能です。
-- Marshaler/Unmarshaler に加え、IO 直接版 (MarshalTo, UnmarshalFrom) や関数型 (MarshalFunc, UnmarshalFunc) も用意され、柔軟に差し込みができます。WithMarshalers/
-  WithUnmarshalers オプションで型ごとのハンドラを登録する設計です。
-- 構造体タグの仕様が明文化され、case: や omitzero、シングルクォートでのキー指定などが公式ドキュメントに整理されています。デフォルトはケース敏感なフィールドマッチで、
-  MatchCaseInsensitiveNames をオンにした場合の副作用もドキュメントされています。
-- jsontext と対になるよう、MarshalEncode/UnmarshalDecode が jsontext.Encoder/Decoder を直接受け取れる形になっており、今回のように jsontext.Value を駆使した手書きデコーダと混
-  在させることもできます。
+- This is the "JSON semantic layer". It was also added in Go 1.27 and provides functions compatible with the existing APIs, such as Marshal/Unmarshal, while its behavior is renewed from v1.
+- The key point is Options. DefaultOptionsV2() gives safety-oriented defaults, and RejectUnknownMembers, MatchCaseInsensitiveNames, StringifyNumbers, FormatNilSliceAsNull and so on are
+  combined to switch the semantics. They can be composed with jsontext.Options, so the syntax layer and the semantic layer can be customized separately.
+- Besides Marshaler/Unmarshaler, IO-direct versions (MarshalTo, UnmarshalFrom) and function types (MarshalFunc, UnmarshalFunc) are provided, so handlers can be plugged in flexibly. The design registers
+  per-type handlers with the WithMarshalers/WithUnmarshalers options.
+- The struct tag specification is spelled out, and case:, omitzero, keys in single quotes and so on are organized in the official documentation. The default is case-sensitive field matching, and
+  the side effects of turning on MatchCaseInsensitiveNames are also documented.
+- As a counterpart to jsontext, MarshalEncode/UnmarshalDecode take jsontext.Encoder/Decoder directly, so they can be mixed with a handwritten decoder that makes full use of jsontext.Value,
+  as in this implementation.
 
-今回の実装で活かした点
+What this implementation makes use of
 
-- jsontext.Decoder の ReadToken/ReadValue、および InputOffset を使うことで、GraphQL 固有のフィールド再分配と厳密な位置情報付きエラーを実現。
-- json/v2 に合わせて json.Unmarshaler や encoding.TextUnmarshaler を尊重し、json:",unknown" で保持する生バイトには jsontext.Value をそのままコピーする方針が取れました。
+- Using jsontext.Decoder's ReadToken/ReadValue and InputOffset, it achieves GraphQL-specific redistribution of fields and errors with exact position information.
+- Following json/v2, it respects json.Unmarshaler and encoding.TextUnmarshaler, and could adopt the approach of copying jsontext.Value as is for the raw bytes kept by json:",unknown".
 
-この理解をベースに、graphqljson では構文レイヤ（jsontext）で生データを細かく制御し、必要に応じてセマンティックレイヤ（json/v2）のアンマーシャル機構へ委譲する構成にしてい
-ます。
+Based on this understanding, graphqljson is structured to control raw data finely at the syntax layer (jsontext) and to delegate to the unmarshaling machinery of the semantic layer (json/v2) when
+needed.
 
 
-## GraphQL JSON フォーマット対応一覧
+## Supported GraphQL JSON formats
 
-- 単純フィールド
-    - スカラーの割当（文字列・数値など）
-    - graphql タグによる別名解決、json タグと併用したマッピング
-    - jsontext.Value フィールド（json:",unknown" など）で未知ノードを生バイト保持
-- 配列まわり
-    - スカラー配列／オブジェクト配列のデコード
-    - null、空配列、初期値リセット（既存スライス／ポインタスライスをゼロから上書き）
-- ポインタ & Null
-    - スカラーポインタ、構造体ポインタ、ポインタ配列
-    - JSON null を Go の nil に落とす、非 null の場合は自動で確保
-- インライン／明示的フラグメント
-    - 構造体の匿名埋め込み＋graphql:"... on Type" で複数フラグメントを同一レスポンスに反映
-    - ネストしたフラグメント階層、同じ JSON フィールドを複数フラグメントが共有するケース
-- Union／インタフェース
-    - __typename とインラインフラグメントで Union 型を表現
-    - 各バリアント（例: ClosedEvent / ReopenedEvent）の専用フィールドを補完
-- 未知フィールドの保持／エラー
-    - json:",unknown" フィールドで丸ごと JSON を保持（例: jsontext.Value や map）
-    - フォールバック先が無い場合は「構造体に該当フィールドが無い」旨のエラーを付与
-- カスタムスカラー／列挙
-    - UnmarshalGQL 実装を尊重（例: enum を文字列で受け取り変換）
-    - encoding/json/encoding.TextUnmarshaler を実装した型も優先して利用
-- ネストした選択
-    - フラグメント内の配列 (commits.nodes など)
-    - 深いネストと複合ルートフィールド (search -> nodes -> ...)
+- Simple fields
+    - Assigning scalars (strings, numbers, etc.)
+    - Alias resolution with the graphql tag, and mapping combined with the json tag
+    - Keeping unknown nodes as raw bytes in jsontext.Value fields (such as json:",unknown")
+- Arrays
+    - Decoding scalar arrays / object arrays
+    - null, empty arrays, resetting initial values (overwriting existing slices / pointer slices from zero)
+- Pointers & null
+    - Scalar pointers, struct pointers, pointer arrays
+    - Turning JSON null into Go nil, and allocating automatically when not null
+- Inline / explicit fragments
+    - Reflecting several fragments in the same response with anonymous struct embedding + graphql:"... on Type"
+    - Nested fragment hierarchies, and cases where several fragments share the same JSON field
+- Unions / interfaces
+    - Expressing union types with __typename and inline fragments
+    - Filling the dedicated fields of each variant (e.g. ClosedEvent / ReopenedEvent)
+- Keeping unknown fields / errors
+    - Keeping the whole JSON in a json:",unknown" field (e.g. jsontext.Value or map)
+    - When there is no fallback, adding an error saying "the struct has no matching field"
+- Custom scalars / enums
+    - Respecting UnmarshalGQL implementations (e.g. receiving an enum as a string and converting it)
+    - Preferring types that implement encoding/json/encoding.TextUnmarshaler
+- Nested selections
+    - Arrays inside fragments (such as commits.nodes)
+    - Deep nesting and compound root fields (search -> nodes -> ...)

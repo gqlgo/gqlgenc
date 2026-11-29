@@ -35,8 +35,8 @@ func TestFieldTypeName(t *testing.T) {
 		want want
 	}{
 		{
-			// 親型名の先頭を大文字にし、フィールド名を Go の公開名に変換して結合する
-			name: "親型名とフィールド名から公開型名を生成する",
+			// Capitalizes the parent type name, converts the field name to an exported Go name and joins them
+			name: "builds an exported type name from the parent type name and the field name",
 			args: args{
 				parentTypeName: "userOperation",
 				fieldName:      "article",
@@ -46,8 +46,8 @@ func TestFieldTypeName(t *testing.T) {
 			},
 		},
 		{
-			// 親型名が空 (インラインフラグメント) でも firstUpper が panic せず "_<Field>" になる
-			name: "親型名が空でもfirstUpperが安全に動く",
+			// Even with an empty parent type name (inline fragment), firstUpper does not panic and gives "_<Field>"
+			name: "firstUpper works safely even with an empty parent type name",
 			args: args{
 				parentTypeName: "",
 				fieldName:      "article",
@@ -89,8 +89,8 @@ func TestGoTypeName(t *testing.T) {
 		want want
 	}{
 		{
-			// named 型はその型名を返す
-			name: "named型は型名を返す",
+			// A named type returns its type name
+			name: "returns the type name for a named type",
 			args: args{
 				typ: named,
 			},
@@ -99,8 +99,8 @@ func TestGoTypeName(t *testing.T) {
 			},
 		},
 		{
-			// ポインタ型は要素を辿って型名を返す
-			name: "ポインタ型は要素の型名を返す",
+			// A pointer type follows its element and returns the type name
+			name: "returns the element's type name for a pointer type",
 			args: args{
 				typ: gotypes.NewPointer(named),
 			},
@@ -109,8 +109,8 @@ func TestGoTypeName(t *testing.T) {
 			},
 		},
 		{
-			// named でもポインタでもない型は空文字を返す
-			name: "namedでもポインタでもない型は空文字を返す",
+			// A type that is neither named nor a pointer returns an empty string
+			name: "returns an empty string for a type that is neither named nor a pointer",
 			args: args{
 				typ: gotypes.Typ[gotypes.String],
 			},
@@ -153,8 +153,8 @@ func TestResolveModelType(t *testing.T) {
 		want want
 	}{
 		{
-			// UC1 (generate.model.file 未指定) で enum/input が未束縛のとき、panic ではなくエラーを返す
-			name: "束縛が無いGraphQL型はpanicせずエラーを返す",
+			// In UC1 (generate.model.file not set), an unbound enum/input returns an error instead of panicking
+			name: "returns an error instead of panicking for a GraphQL type without a binding",
 			args: args{
 				models:   map[string]string{},
 				typeName: "Status",
@@ -166,8 +166,8 @@ func TestResolveModelType(t *testing.T) {
 			},
 		},
 		{
-			// キーは在るが束縛先が空のときも未束縛として同じくエラーを返す
-			name: "束縛先が空のGraphQL型はエラーを返す",
+			// When the key exists but the binding is empty, it is also treated as unbound and returns an error
+			name: "returns an error for a GraphQL type with an empty binding",
 			args: args{
 				models:   map[string]string{"Status": ""},
 				typeName: "Status",
@@ -179,10 +179,10 @@ func TestResolveModelType(t *testing.T) {
 			},
 		},
 		{
-			// 束縛は在るが指す Go 型を binder が解決できないときもエラーを返す
-			// (@goModel(model: "誤り") 相当)。パッケージ区切りの無い束縛名なら FindObject が
-			// pkgs を参照せず失敗するため、最小構成の binder (nil pkgs) でも安全に到達する。
-			name: "束縛先のGo型を解決できないときはエラーを返す",
+			// It also returns an error when a binding exists but the binder cannot resolve the Go type it names
+			// (like @goModel(model: "wrong")). With a binding name without a package separator, FindObject fails
+			// without looking at pkgs, so a minimal binder (nil pkgs) reaches this safely.
+			name: "returns an error when the bound Go type cannot be resolved",
 			args: args{
 				binder:   typebind.New(),
 				models:   map[string]string{"Status": "NoPackageSeparator"},
@@ -195,9 +195,9 @@ func TestResolveModelType(t *testing.T) {
 			},
 		},
 		{
-			// 束縛が解決できるときはその Go 型を返す。nonNull なのでポインタで包まない。
-			// map[string]any は FindType の特殊扱いで pkgs を参照せず解決できる。
-			name: "束縛が解決できるときはその型を返す",
+			// When the binding can be resolved, it returns that Go type. It is nonNull, so it is not wrapped in a pointer.
+			// map[string]any is special-cased by FindType and resolves without looking at pkgs.
+			name: "returns the bound type when the binding can be resolved",
 			args: args{
 				binder:   typebind.New(),
 				models:   map[string]string{"Meta": "map[string]any"},
@@ -209,8 +209,8 @@ func TestResolveModelType(t *testing.T) {
 			},
 		},
 		{
-			// nullable のときは解決した型をポインタで包む。
-			name: "nullableのときは解決した型をポインタで包む",
+			// When nullable, the resolved type is wrapped in a pointer.
+			name: "wraps the resolved type in a pointer when nullable",
 			args: args{
 				binder:   typebind.New(),
 				models:   map[string]string{"Meta": "map[string]any"},
@@ -238,8 +238,8 @@ func TestResolveModelType(t *testing.T) {
 	}
 }
 
-// formatSelections は選択セットを 1 行の文字列にする。フィールドは「別名:名前」(別名が名前と同じなら
-// 名前だけ)、@skip / @include は名前の後ろ、サブセレクションは波括弧の中に書く。
+// formatSelections renders a selection set as a one-line string. Fields are written as "alias:name" (just the
+// name if the alias equals the name), @skip / @include after the name, and subselections inside braces.
 func formatSelections(selectionSet graphql.SelectionSet) string {
 	formatted := make([]string, 0, len(selectionSet))
 	for _, selection := range selectionSet {
@@ -305,8 +305,8 @@ func TestMergeSelections(t *testing.T) {
 	`})
 
 	type args struct {
-		// query の最初のオペレーションが選択する node フィールドの選択セットを、まとめる対象にする。
-		// 空文字なら、空の選択セットを対象にする
+		// The selection set of the node field selected by the first operation of query is the one to merge.
+		// If empty, an empty selection set is used
 		query string
 	}
 
@@ -320,8 +320,8 @@ func TestMergeSelections(t *testing.T) {
 		want want
 	}{
 		{
-			// 後の選択だけを残すと、先の選択のサブフィールド (success) が生成型から落ちる (gqlgo/gqlgenc#282)
-			name: "同じフィールドを2回選択すると、サブセレクションを合わせた1つの選択になる",
+			// Keeping only the later selection would drop the earlier selection's subfield (success) from the generated type (gqlgo/gqlgenc#282)
+			name: "selecting the same field twice gives one selection with the subselections combined",
 			args: args{
 				query: `query Q { node { payload { success } payload { message } } }`,
 			},
@@ -330,8 +330,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// レスポンスのキーは別名なので、別名が違えば別のフィールドとして残す
-			name: "別名が違う同じフィールドはまとめない",
+			// Response keys are aliases, so different aliases are kept as separate fields
+			name: "does not merge the same field with different aliases",
 			args: args{
 				query: `query Q { node { first: payload { success } second: payload { message } } }`,
 			},
@@ -340,8 +340,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// まとめた選択は最初に現れた位置に置き、ほかの選択の順は変えない
-			name: "まとめた選択は最初に現れた位置に置く",
+			// A merged selection is placed where it first appeared, without changing the order of other selections
+			name: "places a merged selection where it first appeared",
 			args: args{
 				query: `query Q { node { payload { success } name payload { message } } }`,
 			},
@@ -350,8 +350,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// どちらの選択も条件付きなら、両方の条件が偽のときにフィールドが返らない
-			name: "すべての選択に@skipか@includeが付いていれば、条件付きのままにする",
+			// If both selections are conditional, the field is not returned when both conditions are false
+			name: "stays conditional when every selection has @skip or @include",
 			args: args{
 				query: `query Q($x: Boolean!) { node { name @include(if: $x) name @skip(if: $x) } }`,
 			},
@@ -360,8 +360,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 条件の無い選択が 1 つでもあれば、サーバーは必ずそのフィールドを返す
-			name: "後の選択に条件が無ければ、条件付きにしない",
+			// If even one selection is unconditional, the server always returns the field
+			name: "is not conditional when the later selection has no condition",
 			args: args{
 				query: `query Q($x: Boolean!) { node { name @include(if: $x) name } }`,
 			},
@@ -370,8 +370,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 条件付きの選択が後にあっても、先の条件の無い選択が優先される
-			name: "先の選択に条件が無ければ、条件付きにしない",
+			// Even with a later conditional selection, the earlier unconditional selection wins
+			name: "is not conditional when the earlier selection has no condition",
 			args: args{
 				query: `query Q($x: Boolean!) { node { name name @skip(if: $x) } }`,
 			},
@@ -380,9 +380,9 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// $x が偽のとき、payload は返るが success は返らない。success を条件付きにしないと、
-			// 非 null の bool で生成され、返らなかった success を false と読み違える
-			name: "条件付きの選択と条件の無い選択をまとめると、条件付きの選択のサブフィールドを条件付きにする",
+			// When $x is false, payload is returned but success is not. Unless success is made conditional,
+			// it is generated as a non-null bool and a missing success is misread as false
+			name: "merging conditional and unconditional selections makes the conditional selection's subfields conditional",
 			args: args{
 				query: `query Q($x: Boolean!) { node { payload @include(if: $x) { success } payload { message } } }`,
 			},
@@ -391,8 +391,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// payload はどちらかの条件が真なら返るが、そのとき反対の条件の選択のサブフィールドは返らない
-			name: "条件の違う選択をまとめると、それぞれのサブフィールドにその選択の条件を付ける",
+			// payload is returned if either condition is true, but then the subfields of the selection with the other condition are not
+			name: "merging selections with different conditions gives each subfield its selection's condition",
 			args: args{
 				query: `query Q($x: Boolean!) { node { payload @include(if: $x) { success } payload @skip(if: $x) { message } } }`,
 			},
@@ -401,8 +401,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 条件が同じなら、payload が返るときはどちらの選択のサブフィールドも返る
-			name: "同じ条件の選択をまとめると、サブフィールドに条件を付けない",
+			// With the same condition, whenever payload is returned the subfields of both selections are returned
+			name: "merging selections with the same condition adds no condition to the subfields",
 			args: args{
 				query: `query Q($x: Boolean!) { node { payload @include(if: $x) { success } payload @include(if: $x) { message } } }`,
 			},
@@ -411,8 +411,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// インラインフラグメントの中のフィールドも、条件が偽の選択のものは返らない
-			name: "条件付きの選択のインラインフラグメントは、その中のフィールドに条件を付ける",
+			// Fields inside an inline fragment are not returned either when the selection's condition is false
+			name: "an inline fragment in a conditional selection adds the condition to the fields inside it",
 			args: args{
 				query: `query Q($x: Boolean!) { node { payload @include(if: $x) { ... on Payload { success } } payload { message } } }`,
 			},
@@ -421,8 +421,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 同じ型への条件を別々の型にすると、同じ名前の Go 型を 2 回作って先の選択を失う
-			name: "同じ型へのインラインフラグメントは1つにまとめる",
+			// Making separate types for conditions on the same type would create the same Go type twice and lose the earlier selection
+			name: "merges inline fragments on the same type into one",
 			args: args{
 				query: `query Q { node { ... on Item { title } ... on Comment { body } ... on Item { name } } }`,
 			},
@@ -431,8 +431,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 型条件が空のままだと、空の名前のフィールドと型を作ってコンパイルできないコードになる
-			name: "型条件の無いインラインフラグメントは、外側の型への条件にしてまとめる",
+			// Leaving the type condition empty would create a field and type with an empty name, giving code that does not compile
+			name: "merges an inline fragment without a type condition as a condition on the outer type",
 			args: args{
 				query: `query Q($x: Boolean!) { node { ... { name } ... @include(if: $x) { payload { success } } ... on Node { id } } }`,
 			},
@@ -441,8 +441,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 同じフラグメントを 2 回埋め込むと、同じ名前の Go フィールドが 2 つできる
-			name: "同じフラグメントのスプレッドは1つにする",
+			// Embedding the same fragment twice would create two Go fields with the same name
+			name: "keeps one spread of the same fragment",
 			args: args{
 				query: `query Q { node { ...NodeName name ...NodeName } } fragment NodeName on Node { name }`,
 			},
@@ -451,8 +451,8 @@ func TestMergeSelections(t *testing.T) {
 			},
 		},
 		{
-			// 選択が無い (空の) 選択セットでも panic しない
-			name: "空の選択セットは空のまま返す",
+			// Does not panic even on a selection set with no selections (empty)
+			name: "returns an empty selection set as empty",
 			args: args{
 				query: ``,
 			},
@@ -468,7 +468,7 @@ func TestMergeSelections(t *testing.T) {
 
 			var selectionSet graphql.SelectionSet
 			if tt.args.query != "" {
-				// 検証の規則に nil を渡すと、既定の規則で検証する (queryparser と同じ呼び方)
+				// Passing nil as the validation rules validates with the default rules (the same call as queryparser)
 				document, errs := gqlparser.LoadQueryWithRules(schema, tt.args.query, nil)
 				if errs != nil {
 					t.Fatalf("failed to load query: %v", errs)
@@ -487,7 +487,7 @@ func TestMergeSelections(t *testing.T) {
 				t.Errorf("diff(-want +got): %s", diff)
 			}
 
-			// AST はサーバーへ送る Document の生成にも使うため、まとめる前の選択セットを書き換えない
+			// The AST is also used to build the Document sent to the server, so the selection set before merging must not be modified
 			if diff := cmp.Diff(source, formatSelections(selectionSet)); diff != "" {
 				t.Errorf("source selection set was modified, diff(-want +got): %s", diff)
 			}
@@ -541,8 +541,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 		want want
 	}{
 		{
-			// Object 型への型条件は、その型の名前がそのまま __typename になる
-			name: "Object型はそれ自身を返す",
+			// For a type condition on an Object type, the type's name is the __typename as is
+			name: "returns an Object type itself",
 			args: args{
 				typeCondition: "Image",
 				enclosing:     schema.Types["Node"],
@@ -552,8 +552,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// File は Node を実装する interface だが、__typename にはならないので含めない
-			name: "interfaceは実装するObject型を名前順で返す",
+			// File is an interface implementing Node, but it is never a __typename, so it is not included
+			name: "returns the implementing Object types of an interface in name order",
 			args: args{
 				typeCondition: "Node",
 				enclosing:     schema.Types["Node"],
@@ -563,8 +563,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// union のメンバーは、スキーマに書いた順ではなく名前順で返す
-			name: "unionはメンバーを名前順で返す",
+			// Union members are returned in name order, not in the order written in the schema
+			name: "returns the members of a union in name order",
 			args: args{
 				typeCondition: "SearchResult",
 				enclosing:     schema.Types["SearchResult"],
@@ -574,8 +574,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// File を返すフィールドの中の ... on Node は、File を実装していない Item にはならない
-			name: "外側がinterfaceなら、その実装でない型を除く",
+			// ... on Node inside a field returning File can never be Item, which does not implement File
+			name: "excludes types that do not implement the outer interface",
 			args: args{
 				typeCondition: "Node",
 				enclosing:     schema.Types["File"],
@@ -585,8 +585,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// SearchResult を返すフィールドの中の ... on Node は、union のメンバーでない Document にはならない
-			name: "外側がunionなら、メンバーでない型を除く",
+			// ... on Node inside a field returning SearchResult can never be Document, which is not a union member
+			name: "excludes types that are not members of the outer union",
 			args: args{
 				typeCondition: "Node",
 				enclosing:     schema.Types["SearchResult"],
@@ -596,8 +596,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// 検証を通ったクエリでは起きないが、外側の型と重ならない型条件は具体型を持たない
-			name: "外側の型になり得ない型条件は空を返す",
+			// This does not happen in validated queries, but a type condition that does not overlap the outer type has no concrete types
+			name: "returns empty for a type condition the outer type can never be",
 			args: args{
 				typeCondition: "Item",
 				enclosing:     schema.Types["File"],
@@ -607,8 +607,8 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			// 外側の型が分からないときは、型条件だけで決める
-			name: "外側の型がnilなら絞り込まない",
+			// When the outer type is unknown, the type condition alone decides
+			name: "does not narrow when the outer type is nil",
 			args: args{
 				typeCondition: "Node",
 				enclosing:     nil,
@@ -618,7 +618,7 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 			},
 		},
 		{
-			name: "スキーマに無い型はnilを返す",
+			name: "returns nil for a type not in the schema",
 			args: args{
 				typeCondition: "Unknown",
 				enclosing:     nil,
@@ -665,7 +665,7 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "Go名が重ならなければnilを返す",
+			name: "returns nil when Go names do not overlap",
 			fields: fields{
 				fields: Fields{
 					{Name: "id", TypeKind: Scalar},
@@ -681,8 +681,8 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 			},
 		},
 		{
-			// 別名を付けずに選ぶと、どちらも Go のフィールド FooBar になる (gqlgo/gqlgenc#108)
-			name: "名前の違うフィールドが同じGo名になるとエラーを返す",
+			// Selected without aliases, both become the Go field FooBar (gqlgo/gqlgenc#108)
+			name: "returns an error when fields with different names get the same Go name",
 			fields: fields{
 				fields: Fields{
 					{Name: "foo_bar", TypeKind: Scalar},
@@ -697,8 +697,8 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 			},
 		},
 		{
-			// Item: id と ... on Item はどちらも Go のフィールド Item になり、片方が生成型から落ちる
-			name: "フィールドの別名とインラインフラグメントの型条件が同じ名前ならエラーを返す",
+			// Item: id and ... on Item both become the Go field Item, and one is dropped from the generated type
+			name: "returns an error when a field alias equals an inline fragment's type condition",
 			fields: fields{
 				fields: Fields{
 					{Name: "Item", TypeKind: Scalar},
@@ -713,8 +713,8 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 			},
 		},
 		{
-			// ...Item と ... on Item はどちらも Go のフィールド Item になり、片方が生成型から落ちる
-			name: "フラグメントの名前とインラインフラグメントの型条件が同じ名前ならエラーを返す",
+			// ...Item and ... on Item both become the Go field Item, and one is dropped from the generated type
+			name: "returns an error when a fragment name equals an inline fragment's type condition",
 			fields: fields{
 				fields: Fields{
 					{Name: "Item", TypeKind: InlineFragment},
@@ -729,8 +729,8 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 			},
 		},
 		{
-			// 同じ Go 型に束縛した 2 つのフラグメントは、同じ型を同じデータからデコードするので 1 つにまとめてよい
-			name: "同じ種類の同じ名前の選択は衝突にしない",
+			// Two fragments bound to the same Go type decode the same type from the same data, so they may be merged into one
+			name: "selections of the same kind with the same name do not collide",
 			fields: fields{
 				fields: Fields{
 					{Name: "User", TypeKind: FragmentSpread},
@@ -751,7 +751,7 @@ func TestFields_checkGoNameCollision(t *testing.T) {
 			t.Parallel()
 			err := tt.fields.fields.checkGoNameCollision(tt.args.parentTypeName)
 
-			// 裸の error は cmp.Comparer がトップレベルで効かないため、cmputil のヘルパーを真偽値で使う
+			// cmp.Comparer does not apply at the top level to a bare error, so the cmputil helper is used as a boolean
 			if !cmputil.EqualErrorMessage(tt.want.err, err) {
 				t.Errorf("error = %v, want %v", err, tt.want.err)
 			}

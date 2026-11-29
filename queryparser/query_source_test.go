@@ -13,9 +13,9 @@ func TestLoadQuerySources(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	// ** が複数あるグロブにマッチするファイル。2 つ目の ** が bb/deep の複数階層をまたぐ
+	// A file matching a glob with several **. The second ** spans several levels, bb/deep
 	matchPath := filepath.Join(root, "aa", "mid", "bb", "deep", "query.graphql")
-	// mid 階層を含まないためマッチしないファイル
+	// A file that does not match because it does not contain the mid level
 	noMatchPath := filepath.Join(root, "aa", "other", "query.graphql")
 	for _, p := range []string{matchPath, noMatchPath} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -41,9 +41,9 @@ func TestLoadQuerySources(t *testing.T) {
 		want want
 	}{
 		{
-			// パス中に ** が複数あっても、最初の ** で walk の起点を切り、残りの **
-			// はパターン (* -> .+) として扱われ、複数階層をまたいで一致する
-			name: "**がパス中に複数あっても最初の**で起点を切り残りはパターンとして一致する",
+			// Even with several ** in the path, the first ** marks where the walk starts, and the remaining **
+			// are treated as a pattern (* -> .+) that matches across several levels
+			name: "with several ** in the path, the first ** marks the walk root and the rest match as a pattern",
 			args: args{
 				queryFileNames: []string{filepath.Join(root, "**", "mid", "**", "query.graphql")},
 			},

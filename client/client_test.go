@@ -130,8 +130,8 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			},
 		},
 		{
-			// data が out の型と不一致でも、同梱された GraphQL errors をデコードエラーで握り潰さない
-			name: "data が型不一致でも errors を優先して返す",
+			// Even if data does not match the type of out, the GraphQL errors sent with it are not hidden by the decode error
+			name: "returns errors first even if data does not match the type",
 			fields: fields{
 				client:   &http.Client{},
 				endpoint: "https://example.com/graphql",
@@ -176,8 +176,8 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			},
 		},
 		{
-			// 末尾の空白と改行は JSON の値の一部ではないので、正常なレスポンスとして扱う
-			name: "トップレベルのオブジェクトの後ろが空白と改行だけなら成功する",
+			// Trailing spaces and newlines are not part of the JSON value, so the response is treated as valid
+			name: "succeeds when only spaces and newlines follow the top-level object",
 			fields: fields{
 				client:   &http.Client{},
 				endpoint: "https://example.com/graphql",
@@ -201,8 +201,8 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			},
 		},
 		{
-			// 閉じ括弧が 1 つ多い本文は壊れている。先頭のオブジェクトだけを採用して成功にせず、data も展開しない
-			name: "トップレベルのオブジェクトの後ろにJSONでない入力が続くとエラーを返す",
+			// A body with one extra closing brace is broken. It does not succeed by taking only the first object, and data is not decoded
+			name: "returns an error when non-JSON input follows the top-level object",
 			fields: fields{
 				client:   &http.Client{},
 				endpoint: "https://example.com/graphql",
@@ -217,8 +217,8 @@ func TestClient_unmarshalResponse(t *testing.T) {
 			},
 		},
 		{
-			// 2 つのレスポンスが連結された本文は、どちらを採用すべきか決められないのでエラーにする
-			name: "トップレベルのオブジェクトの後ろに別のJSONの値が続くとエラーを返す",
+			// For a body of two concatenated responses, there is no way to decide which to use, so it is an error
+			name: "returns an error when another JSON value follows the top-level object",
 			fields: fields{
 				client:   &http.Client{},
 				endpoint: "https://example.com/graphql",
@@ -250,8 +250,8 @@ func TestClient_unmarshalResponse(t *testing.T) {
 						t.Errorf("unmarshalResponse() GraphQL error:\nwant: %v\n got: %v", tt.want.err, err)
 					}
 				} else {
-					// json/v2 は同義の "cannot unmarshal" と "unable to unmarshal" を
-					// 非決定的に出し分けるため、表記を正規化してから比較する
+					// json/v2 nondeterministically uses either "cannot unmarshal" or "unable to unmarshal",
+					// which mean the same, so normalize the wording before comparing
 					normalize := func(s string) string {
 						return strings.ReplaceAll(s, "unable to unmarshal", "cannot unmarshal")
 					}
@@ -678,8 +678,8 @@ func TestTruncateForMessage(t *testing.T) {
 		want want
 	}{
 		{
-			// 上限以下のボディはそのまま返す
-			name: "上限以下はそのまま返す",
+			// A body within the limit is returned as is
+			name: "returns a body within the limit as is",
 			args: args{
 				s: "short body",
 			},
@@ -688,8 +688,8 @@ func TestTruncateForMessage(t *testing.T) {
 			},
 		},
 		{
-			// 上限超過の ASCII ボディは上限で切り詰め、全長の注記を付ける
-			name: "上限超過のASCIIボディは切り詰めて注記を付ける",
+			// An ASCII body over the limit is truncated at the limit, with a note of the total length
+			name: "truncates an ASCII body over the limit and adds a note",
 			args: args{
 				s: strings.Repeat("a", maxErrorBodyLen+10),
 			},
@@ -698,10 +698,11 @@ func TestTruncateForMessage(t *testing.T) {
 			},
 		},
 		{
-			// 切り詰め位置がマルチバイト文字の途中になる場合は手前のルーン境界まで戻す
-			name: "切り詰め位置がマルチバイト境界をまたぐ場合は手前のルーン境界で切る",
+			// When the cut falls in the middle of a multibyte character, move back to the previous rune boundary
+			// (€ is 3 bytes in UTF-8)
+			name: "cuts at the previous rune boundary when the cut falls inside a multibyte character",
 			args: args{
-				s: strings.Repeat("a", maxErrorBodyLen-2) + "ああ",
+				s: strings.Repeat("a", maxErrorBodyLen-2) + "€€",
 			},
 			want: want{
 				message: strings.Repeat("a", maxErrorBodyLen-2) + "… (1028 bytes total, truncated; full body in HTTPError.Body)",

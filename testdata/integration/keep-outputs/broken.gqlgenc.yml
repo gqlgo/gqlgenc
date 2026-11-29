@@ -1,5 +1,5 @@
-# .gqlgenc.yml と同じ出力先へ、検証に失敗するクエリ (スキーマに無いフィールドを選択) から
-# 生成する設定。生成が失敗したときに前回の出力が残ることを検証する。
+# A configuration that generates, into the same outputs as .gqlgenc.yml, from a query that fails validation (it selects a field
+# not in the schema). It checks that the previous outputs remain when generation fails.
 schema:
   files:
     - ./schema/*.graphql

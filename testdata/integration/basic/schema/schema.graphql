@@ -17,8 +17,8 @@ type Query {
   optionalUser: User @goField(forceResolver: true)
   article(id: ID!): Article @goField(forceResolver: true)
   metadata(id: ID!): Metadata @goField(forceResolver: true)
-  # リスト型の変数 (スカラーリスト [ID!]! / Input オブジェクトリスト [FilterInput!]! / 入れ子リスト
-  # [[String!]]) が Vars 構造体でリスト構造を保ってエンコードされることを検証する (旧 listvars fixture)
+  # Checks that list variables (a scalar list [ID!]! / a list of Input objects [FilterInput!]! / a nested list
+  # [[String!]]) are encoded from the Vars struct keeping their list structure (formerly the listvars fixture)
   filteredKeys(filters: [FilterInput!]!, ids: [ID!]!, matrix: [[String!]]): [String!]!
 }
 
@@ -125,8 +125,8 @@ type Article {
   optionalProfiles: [Profile!]
   matrix: [[String!]!]!
   optionalMatrix: [[String!]!]
-  # 入れ子リストの union ([[Profile!]!]!)。object/union 要素は [][]* の単一ポインタになり
-  # (リスト段ごとにポインタを重ねない)、__typename で判別デコードできることを検証する
+  # A union in a nested list ([[Profile!]!]!). Checks that object/union elements become a single pointer [][]*
+  # (no pointer per list level) and can be decoded by __typename
   profileGrid: [[Profile!]!]!
 }
 

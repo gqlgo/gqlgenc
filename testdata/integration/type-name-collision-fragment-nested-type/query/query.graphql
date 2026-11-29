@@ -1,5 +1,5 @@
-# フラグメント Q_Payload の型が、オペレーション Q の payload の型 Q_Payload を上書きし、
-# Q の payload から message が落ちるため、生成をエラーにする。
+# The type of fragment Q_Payload would overwrite Q_Payload, the type of operation Q's payload,
+# dropping message from Q's payload, so generation reports an error.
 fragment Q_Payload on Payload {
   success
 }

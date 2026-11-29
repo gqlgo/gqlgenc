@@ -67,8 +67,8 @@ func TestPost(t *testing.T) {
 		want want
 	}{
 		{
-			// 型付き変数が variables メンバーとしてエンコードされ、レスポンスの data がデコードされる
-			name: "型付き変数でオペレーションを実行できる",
+			// Typed variables are encoded as the variables member, and the response data is decoded
+			name: "runs an operation with typed variables",
 			args: args{
 				op: Operation[Query, getUserVars, user]{
 					Name:     "GetUser",
@@ -83,8 +83,8 @@ func TestPost(t *testing.T) {
 			},
 		},
 		{
-			// GraphQL エラーのレスポンスはエラーになるが、同時に返された部分データもデコードされる
-			name: "GraphQLエラーのときはエラーと部分データを返す",
+			// A GraphQL error response is an error, but the partial data returned with it is also decoded
+			name: "returns the error and the partial data on a GraphQL error",
 			args: args{
 				op: Operation[Query, getUserVars, user]{
 					Name:     "GetUser",
@@ -100,8 +100,8 @@ func TestPost(t *testing.T) {
 			},
 		},
 		{
-			// 呼び出し単位のヘッダー (WithRoundTripper) はそのリクエストに付与される
-			name: "WithRoundTripperで設定したヘッダーがリクエストに付与される",
+			// Per-call headers (WithRoundTripper) are added to that request
+			name: "headers set with WithRoundTripper are added to the request",
 			args: args{
 				op: Operation[Query, getUserVars, user]{
 					Name:     "GetUser",
@@ -128,8 +128,8 @@ func TestPost(t *testing.T) {
 			},
 		},
 		{
-			// 同名キーを指定するとデフォルトヘッダーをキー単位で上書きできる
-			name: "WithRoundTripperでデフォルトのContent-Typeをキー単位で上書きできる",
+			// Giving the same key overrides a default header key by key
+			name: "WithRoundTripper can override the default Content-Type per key",
 			args: args{
 				op: Operation[Query, getUserVars, user]{
 					Name:     "GetUser",
@@ -153,8 +153,8 @@ func TestPost(t *testing.T) {
 			},
 		},
 		{
-			// オプション未指定のときはデフォルトヘッダーのみが送信される
-			name: "ヘッダー未設定のときはデフォルトヘッダーのみが送信される",
+			// Without options only the default headers are sent
+			name: "only the default headers are sent when no headers are set",
 			args: args{
 				op: Operation[Query, getUserVars, user]{
 					Name:     "GetUser",
@@ -229,18 +229,18 @@ func TestPost_Errors(t *testing.T) {
 		Document: "query Q { x }",
 	}
 
-	t.Run("リクエスト生成に失敗するとエラー", func(t *testing.T) {
+	t.Run("an error when building the request fails", func(t *testing.T) {
 		t.Parallel()
 
-		// 不正なエンドポイントは http.NewRequestWithContext が拒否するため NewRequest が失敗する
+		// http.NewRequestWithContext rejects an invalid endpoint, so NewRequest fails
 		c := NewClient("://invalid-url")
 
 		if _, err := c.Post(t.Context(), op, vars{}); err == nil {
-			t.Error("不正なエンドポイントでエラーが返らなかった")
+			t.Error("no error was returned for an invalid endpoint")
 		}
 	})
 
-	t.Run("HTTPリクエストが失敗するとエラー", func(t *testing.T) {
+	t.Run("an error when the HTTP request fails", func(t *testing.T) {
 		t.Parallel()
 
 		rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
@@ -249,7 +249,7 @@ func TestPost_Errors(t *testing.T) {
 		c := NewClient("https://example.com/graphql", clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return rt }))
 
 		if _, err := c.Post(t.Context(), op, vars{}); err == nil {
-			t.Error("transport エラーでエラーが返らなかった")
+			t.Error("no error was returned for a transport error")
 		}
 	})
 }

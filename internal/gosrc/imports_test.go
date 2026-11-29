@@ -9,13 +9,13 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
-// reservation は、Imports.Reserve に渡す import パスとパッケージ名の組。
+// reservation is a pair of an import path and a package name passed to Imports.Reserve.
 type reservation struct {
 	path string
 	name string
 }
 
-// newTestImports は、reserved を Reserve し、qualified を Qualifier に順に渡した Imports を返す。
+// newTestImports returns Imports with reserved passed to Reserve and qualified passed to Qualifier in order.
 func newTestImports(t *testing.T, destPkgPath string, reserved []reservation, qualified []*types.Package) *Imports {
 	t.Helper()
 
@@ -32,7 +32,7 @@ func newTestImports(t *testing.T, destPkgPath string, reserved []reservation, qu
 	return imports
 }
 
-// newNamedType は、パッケージ pkg の、基底型が string の名前付きの型を返す。
+// newNamedType returns a named type in package pkg whose underlying type is string.
 func newNamedType(pkg *types.Package, name string) *types.Named {
 	return types.NewNamed(types.NewTypeName(token.NoPos, pkg, name, nil), types.Typ[types.String], nil)
 }
@@ -42,7 +42,7 @@ func TestImports_Reserve(t *testing.T) {
 
 	type fields struct {
 		destPkgPath string
-		// reserved は、先に Reserve してある import
+		// reserved are the imports reserved beforehand
 		reserved []reservation
 	}
 
@@ -63,7 +63,7 @@ func TestImports_Reserve(t *testing.T) {
 		want   want
 	}{
 		{
-			name:   "パッケージをその名前のimportとして加える",
+			name:   "adds a package as an import with its name",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{path: "encoding/json/v2", name: "json"},
 			want: want{
@@ -71,7 +71,7 @@ func TestImports_Reserve(t *testing.T) {
 			},
 		},
 		{
-			name: "同じパッケージを同じ名前で加えても1つのまま",
+			name: "adding the same package with the same name keeps one import",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				reserved:    []reservation{{path: "example.com/shop/client", name: "client"}},
@@ -82,14 +82,14 @@ func TestImports_Reserve(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: client と query を同じパッケージに生成するとき
-			name:   "生成するファイルと同じパッケージは加えない",
+			// Boundary: when client and query are generated into the same package
+			name:   "does not add the package of the generated file",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{path: "example.com/shop/gen", name: "gen"},
 			want:   want{specs: nil},
 		},
 		{
-			name: "同じパッケージを別の名前で加えるとエラー",
+			name: "adding the same package with a different name is an error",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				reserved:    []reservation{{path: "example.com/shop/client", name: "client"}},
@@ -101,8 +101,8 @@ func TestImports_Reserve(t *testing.T) {
 			},
 		},
 		{
-			// query の出力先のパッケージ名が client のときなど
-			name: "別のパッケージを同じ名前で加えるとエラー",
+			// For example, when the package name of the query output is client
+			name: "adding a different package with the same name is an error",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				reserved:    []reservation{{path: "example.com/shop/client", name: "client"}},
@@ -139,9 +139,9 @@ func TestImports_Qualifier(t *testing.T) {
 
 	type fields struct {
 		destPkgPath string
-		// reserved は、先に Reserve してある import
+		// reserved are the imports reserved beforehand
 		reserved []reservation
-		// qualified は、先に Qualifier へ渡してあるパッケージ
+		// qualified are the packages passed to Qualifier beforehand
 		qualified []*types.Package
 	}
 
@@ -161,7 +161,7 @@ func TestImports_Qualifier(t *testing.T) {
 		want   want
 	}{
 		{
-			name:   "初めてのパッケージはimportに加えてパッケージ名を返す",
+			name:   "adds a new package to the imports and returns the package name",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{pkg: types.NewPackage("example.com/shop/domain", "domain")},
 			want: want{
@@ -170,7 +170,7 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			name: "加えてあるパッケージは同じ名前を返す",
+			name: "returns the same name for a package already added",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				qualified:   []*types.Package{types.NewPackage("example.com/shop/domain", "domain")},
@@ -182,7 +182,7 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			name: "名前の重なる別のパッケージには番号を付けた別名を返す",
+			name: "returns a numbered alias for a different package with the same name",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				qualified:   []*types.Package{types.NewPackage("example.com/shop/domain", "domain")},
@@ -197,7 +197,7 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			name: "名前の重なるパッケージが2つあれば次の番号を付ける",
+			name: "uses the next number when two packages already have the same name",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				qualified: []*types.Package{
@@ -216,8 +216,8 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			// 生成するコードが名前を直接書くパッケージ (client など) の名前は変えない
-			name: "Reserveした名前と重なるパッケージには別名を返す",
+			// The names of packages the generated code writes directly (such as client) do not change
+			name: "returns an alias for a package whose name collides with a reserved name",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				reserved:    []reservation{{path: "github.com/Yamashou/gqlgenc/v3/client", name: "client"}},
@@ -232,7 +232,7 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			name: "Reserveしたパッケージはその名前を返す",
+			name: "returns the reserved name for a reserved package",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				reserved:    []reservation{{path: "encoding/json/v2", name: "json"}},
@@ -244,14 +244,14 @@ func TestImports_Qualifier(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 生成するファイルと同じパッケージの型は、修飾せずに書く
-			name:   "生成するファイルと同じパッケージには空文字を返す",
+			// Boundary: types in the package of the generated file are written unqualified
+			name:   "returns an empty string for the package of the generated file",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{pkg: types.NewPackage("example.com/shop/gen", "gen")},
 			want:   want{qualifier: "", specs: nil},
 		},
 		{
-			name:   "vendorの下のパッケージはvendorより後ろのパスでimportする",
+			name:   "imports a package under vendor by the path after vendor",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{pkg: types.NewPackage("example.com/shop/vendor/github.com/google/uuid", "uuid")},
 			want: want{
@@ -287,14 +287,14 @@ func TestImports_TypeString(t *testing.T) {
 	billingDomain := types.NewPackage("example.com/billing/domain", "domain")
 	gen := types.NewPackage("example.com/shop/gen", "gen")
 
-	// メソッドを 1 つ持つ interface
+	// An interface with one method
 	validator := types.NewInterfaceType([]*types.Func{
 		types.NewFunc(token.NoPos, nil, "Validate", types.NewSignatureType(nil, nil, nil, nil, nil, false)),
 	}, nil).Complete()
 
 	type fields struct {
 		destPkgPath string
-		// qualified は、先に Qualifier へ渡してあるパッケージ
+		// qualified are the packages passed to Qualifier beforehand
 		qualified []*types.Package
 	}
 
@@ -314,13 +314,13 @@ func TestImports_TypeString(t *testing.T) {
 		want   want
 	}{
 		{
-			name:   "組み込みの型はそのまま書く",
+			name:   "writes a built-in type as is",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{typ: types.NewPointer(types.Typ[types.String])},
 			want:   want{typeString: "*string", specs: nil},
 		},
 		{
-			name:   "別のパッケージの型はパッケージ名で修飾しimportに加える",
+			name:   "qualifies a type in another package with the package name and adds the import",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{typ: types.NewSlice(types.NewPointer(newNamedType(shopDomain, "Status")))},
 			want: want{
@@ -329,7 +329,7 @@ func TestImports_TypeString(t *testing.T) {
 			},
 		},
 		{
-			name: "名前の重なるパッケージの型は別名で修飾する",
+			name: "qualifies a type in a package with a colliding name with the alias",
 			fields: fields{
 				destPkgPath: "example.com/shop/gen",
 				qualified:   []*types.Package{shopDomain},
@@ -344,20 +344,20 @@ func TestImports_TypeString(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 生成するファイルと同じパッケージの型
-			name:   "生成するファイルと同じパッケージの型は修飾しない",
+			// Boundary: a type in the package of the generated file
+			name:   "does not qualify a type in the package of the generated file",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{typ: types.NewPointer(newNamedType(gen, "GetUser_User"))},
 			want:   want{typeString: "*GetUser_User", specs: nil},
 		},
 		{
-			name:   "空のinterfaceはanyと書く",
+			name:   "writes an empty interface as any",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{typ: types.NewMap(types.Typ[types.String], types.NewInterfaceType(nil, nil).Complete())},
 			want:   want{typeString: "map[string]any", specs: nil},
 		},
 		{
-			name:   "メソッドを持つinterfaceはそのまま書く",
+			name:   "writes an interface with methods as is",
 			fields: fields{destPkgPath: "example.com/shop/gen"},
 			args:   args{typ: validator},
 			want:   want{typeString: "interface{Validate()}", specs: nil},

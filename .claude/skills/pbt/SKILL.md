@@ -1,7 +1,7 @@
 ---
 name: pbt
 description: |
-  A skill that applies Property Based Testing (pgregory.net/rapid) to gqlgenc functions and pins down, as minimal counterexamples, the places where a property breaks on inputs that table-driven tests do not pick. For each counterexample it determines whether it can be reached from the user's schema, queries, or configuration, from a server response, or from user code that calls the client. It turns counterexamples into labeled unit tests ([バグの疑い]) and commits, as rapid tests, the properties copied from GoDoc Postconditions that produced no counterexample.
+  A skill that applies Property Based Testing (pgregory.net/rapid) to gqlgenc functions and pins down, as minimal counterexamples, the places where a property breaks on inputs that table-driven tests do not pick. For each counterexample it determines whether it can be reached from the user's schema, queries, or configuration, from a server response, or from user code that calls the client. It turns counterexamples into labeled unit tests ([suspected bug]) and commits, as rapid tests, the properties copied from GoDoc Postconditions that produced no counterexample.
   Especially useful when:
   - You want to check name conversion, import management, writing generated files, building introspection, or client encoding and decoding for bugs at the boundaries
   - You want to find inputs that break the round trip of generated code (UnmarshalJSONFrom / MarshalJSONTo)
@@ -22,7 +22,7 @@ Apply PBT to gqlgenc functions, find counterexamples that break a property (a co
 - **Write properties as relations, not as a reimplementation of the computation.** Examples are round trips (encoding then decoding gives back the original), idempotence (applying twice is the same as applying once), determinism (the same input gives the same output), agreement between two implementations, the shape of the output (it is a Go identifier, it parses, it is gofmt-formatted), and inclusion (only the imports that are used are written). Do not compute the expected value with the same formula as the code under test and compare.
 - **Turn GoDoc Postconditions and Invariants into properties.** If the GoDoc of the target function has `Postcondition:` or `Invariant:`, map each item to one property and quote the item, without rewording it, in the property's comment. Apply these items before the other candidates.
 - **Use agreement between two implementations.** For functions copied from gqlgen (`gosrc.ToGo` and gqlgen's `templates.ToGo`, for example) and for replaced implementations (formatting moved from `golang.org/x/tools/imports` to our own code, for example), make "gives the same result as the original implementation" a property. If the GoDoc says "gives the same result", treat it as a Postcondition.
-- **Fix production code only when it breaks a GoDoc Postcondition or Invariant.** Split the work into a commit with a test that pins the violation as the current behavior, and a commit that fixes the implementation and the test's expected value. For counterexamples of properties not written in the GoDoc, do not fix production code; show them as `[バグの疑い]` cases and in an Issue draft. Do not create the Issue yourself.
+- **Fix production code only when it breaks a GoDoc Postcondition or Invariant.** Split the work into a commit with a test that pins the violation as the current behavior, and a commit that fixes the implementation and the test's expected value. For counterexamples of properties not written in the GoDoc, do not fix production code; show them as `[suspected bug]` cases and in an Issue draft. Do not create the Issue yourself.
 - **Build and test only the target package and function, with `-run`.** Do not run them over the whole module.
 
 ## Overall Flow
@@ -150,21 +150,21 @@ Do not treat assumptions that are not written in the GoDoc as Preconditions. If 
 
 ## Phase 6: Tests
 
-Add the counterexamples as cases to the target function's table-driven test. Follow UnitTest in the repository's CLAUDE.md for how to write them (one test function per target function, `fields`, `args`, `want`, `cmp.Diff(want, got)`, Japanese case names, `t.Parallel()`).
+Add the counterexamples as cases to the target function's table-driven test. Follow UnitTest in the repository's CLAUDE.md for how to write them (one test function per target function, `fields`, `args`, `want`, `cmp.Diff(want, got)`, English case names, `t.Parallel()`).
 
 - Use the shrunk minimal counterexample as the input, and write the current behavior as the expected value literal.
-- Make counterexamples that are not reachable because of a Precondition ordinary cases without a label, and prefix the case names of the other counterexamples with `[バグの疑い]` ("suspected bug"). If the correct behavior is obvious, append `（正しくは…）` ("correctly, …") to the end of the case name.
-- In the comment of a labeled case, write `確認する点: …か` (what to check) and `起こり得るか: …` (whether it can happen: the Phase 5 conclusion and path).
+- Make counterexamples that are not reachable because of a Precondition ordinary cases without a label, and prefix the case names of the other counterexamples with `[suspected bug]`. If the correct behavior is obvious, append ` (should be …)` to the end of the case name.
+- In the comment of a labeled case, write `Checks: whether …` and `Reachable: …` (the Phase 5 conclusion and path).
 - Change the expected value of each added case to a wrong value once, confirm that the test fails, then restore it.
 
 ### Turning Postcondition properties into rapid tests
 
-Of the properties copied from GoDoc Postconditions and Invariants, and from GoDoc stating agreement between two implementations, move the ones that produce no counterexample on the current implementation from the PoC into `<target file name>_property_test.go` and commit them. Remove the build tag and name the test function `Test<target>_Property` (for example `TestToGo_Property`). Before committing, confirm that no counterexample appears with `-rapid.checks=10000`. Keep it small enough to finish within a few seconds at the CI default number of trials (100). Do not move properties labeled `[バグの疑い]` or properties not written in the GoDoc.
+Of the properties copied from GoDoc Postconditions and Invariants, and from GoDoc stating agreement between two implementations, move the ones that produce no counterexample on the current implementation from the PoC into `<target file name>_property_test.go` and commit them. Remove the build tag and name the test function `Test<target>_Property` (for example `TestToGo_Property`). Before committing, confirm that no counterexample appears with `-rapid.checks=10000`. Keep it small enough to finish within a few seconds at the CI default number of trials (100). Do not move properties labeled `[suspected bug]` or properties not written in the GoDoc.
 
 ### Fixing implementations that break a Postcondition
 
-1. Add the shrunk minimal input as a `[バグの疑い]` case whose expected value is what the current implementation returns, and commit it.
-2. Fix the implementation, rewrite the expected value and the case name of the case from step 1 (remove the label and `（正しくは…）`), and commit. Do not change the input.
+1. Add the shrunk minimal input as a `[suspected bug]` case whose expected value is what the current implementation returns, and commit it.
+2. Fix the implementation, rewrite the expected value and the case name of the case from step 1 (remove the label and ` (should be …)`), and commit. Do not change the input.
 3. Confirm with `-rapid.checks=10000` that the PoC property no longer finds a counterexample, and commit the rapid test.
 
 For fixes that change the generated code, include the diff of the generated files under `testdata/` in the same commit, and write it in the CHANGELOG.
@@ -188,7 +188,7 @@ For counterexamples of properties not written in the GoDoc, show a draft centere
 - [ ] Did you write properties as relations, not as a reimplementation of the computation?
 - [ ] Did you map each GoDoc Postcondition and Invariant item to a property, and report a result for each item (counterexample found, no counterexample, not run)?
 - [ ] Did you avoid committing the PoC files (and pass `-rapid.nofailfile`)?
-- [ ] For each counterexample, did you check in the code which input reaches it, and write `起こり得るか: …` in the comment of labeled cases?
+- [ ] For each counterexample, did you check in the code which input reaches it, and write `Reachable: …` in the comment of labeled cases?
 - [ ] For counterexamples that can happen, did you actually run `gqlgenc` with that schema and query?
 - [ ] Did you commit the Postcondition properties without counterexamples as rapid tests in `<target file name>_property_test.go`?
 - [ ] Did you fix implementations that break a Postcondition in two commits: one pinning the violation with a test, and one fixing the implementation and the expected value?

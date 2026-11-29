@@ -1,6 +1,6 @@
-# generate.model.onlyUsed: false の fixture。デフォルト (true) ではクエリで使われる
-# Input / Enum 型だけが生成されるが、false ではスキーマの全 Input / Enum 型
-# (UnusedFilter / UnusedKind を含む) が生成されることを検証する。
+# Fixture for generate.model.onlyUsed: false. By default (true) only the Input / Enum types
+# used by the queries are generated; with false, checks that every Input / Enum type in the schema
+# (including UnusedFilter / UnusedKind) is generated.
 schema:
   files:
     - ./schema/*.graphql

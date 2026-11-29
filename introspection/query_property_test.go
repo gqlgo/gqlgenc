@@ -7,10 +7,10 @@ import (
 	"pgregory.net/rapid"
 )
 
-// TestNewQuery_Property は、NewQuery の事後条件「任意のフィールドと引数は、対応する capability が
-// true のときだけクエリに含まれる。NewQuery(Capabilities{}) は Introspection と等しい。」を、
-// capability のすべての組み合わせで確かめる。組み合わせたクエリが introspection のスキーマで
-// 検証を通ることも確かめる。
+// TestNewQuery_Property checks the Postcondition of NewQuery, "each optional field and argument is in the
+// query only when its capability is true. NewQuery(Capabilities{}) equals Introspection.", over every
+// combination of capabilities. It also checks that each combined query passes validation against the
+// introspection schema.
 func TestNewQuery_Property(tt *testing.T) {
 	tt.Parallel()
 
@@ -26,12 +26,12 @@ func TestNewQuery_Property(tt *testing.T) {
 		got := NewQuery(capabilities)
 
 		if capabilities == (Capabilities{}) && got != Introspection {
-			t.Fatalf("NewQuery(Capabilities{}) が Introspection と違う")
+			t.Fatalf("NewQuery(Capabilities{}) differs from Introspection")
 		}
 		if capabilities.RepeatableDirective != strings.Contains(got, "isRepeatable") {
-			t.Fatalf("isRepeatable の有無が capability と違う: %+v", capabilities)
+			t.Fatalf("presence of isRepeatable does not match the capability: %+v", capabilities)
 		}
-		// fields と enumValues の includeDeprecated は常に含むため、Introspection からの増分で比べる
+		// includeDeprecated on fields and enumValues is always included, so compare the increase over Introspection
 		wantIncludeDeprecated := strings.Count(Introspection, includeDeprecatedArgument)
 		for _, supported := range []bool{capabilities.FieldArgumentDeprecation, capabilities.InputFieldDeprecation, capabilities.DirectiveArgumentDeprecation} {
 			if supported {
@@ -39,10 +39,10 @@ func TestNewQuery_Property(tt *testing.T) {
 			}
 		}
 		if n := strings.Count(got, includeDeprecatedArgument); n != wantIncludeDeprecated {
-			t.Fatalf("includeDeprecated の数 = %d, capability から %d: %+v", n, wantIncludeDeprecated, capabilities)
+			t.Fatalf("number of includeDeprecated = %d, want %d from the capabilities: %+v", n, wantIncludeDeprecated, capabilities)
 		}
 		if errs := introspectionQueryErrors(tt, got); errs != "" {
-			t.Fatalf("introspection のスキーマで検証を通らない: %s (%+v)", errs, capabilities)
+			t.Fatalf("does not pass validation against the introspection schema: %s (%+v)", errs, capabilities)
 		}
 	})
 }

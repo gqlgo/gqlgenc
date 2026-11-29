@@ -65,15 +65,15 @@ func readQueryResult(t *testing.T, filename string) Query {
 	return query
 }
 
-// deprecation は、スキーマの要素に付いた @deprecated の内容。
+// deprecation is the content of @deprecated on a schema element.
 type deprecation struct {
-	// Reason は reason 引数の値。引数が無ければ nil
+	// Reason is the value of the reason argument. nil if the argument is absent
 	Reason *string
-	// Location は、ディレクティブが付いた要素の種類
+	// Location is the kind of element the directive is on
 	Location ast.DirectiveLocation
 }
 
-// findDeprecation は、directives の中の @deprecated の内容を返す。@deprecated が無ければ nil を返す。
+// findDeprecation returns the content of @deprecated in directives. It returns nil if there is no @deprecated.
 func findDeprecation(directives ast.DirectiveList) *deprecation {
 	deprecated := directives.ForName("deprecated")
 	if deprecated == nil {
@@ -107,7 +107,7 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		t.Fatal("SchemaFromIntrospection() returned nil")
 	}
 
-	// 各 introspection の型種別が、対応する ast.Definition の Kind に変換されることを確認する
+	// Check that each introspection type kind is converted to the corresponding ast.Definition Kind
 	kindByName := make(map[string]ast.DefinitionKind, len(doc.Definitions))
 	for _, def := range doc.Definitions {
 		kindByName[def.Name] = def.Kind
@@ -126,12 +126,12 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		}
 	}
 
-	// federation/カスタムの directive 定義が取り込まれること
+	// Federation and custom directive definitions are imported
 	if doc.Directives.ForName("myDirective") == nil {
 		t.Error("myDirective directive definition was not parsed")
 	}
 
-	// 各引数のデフォルト値が、型に応じた ast.ValueKind に変換されることを確認する
+	// Check that the default value of each argument is converted to the ast.ValueKind for its type
 	queryDef := doc.Definitions.ForName("Query")
 	if queryDef == nil {
 		t.Fatal("Query definition was not parsed")
@@ -159,14 +159,14 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		}
 	}
 
-	// 文字列の既定値は、サーバーが返すリテラル ("hello") の引用符を外した値になる
+	// A string default value is the literal returned by the server ("hello") without the quotes
 	if s := variants.Arguments.ForName("s"); s != nil && s.DefaultValue != nil {
 		if diff := cmp.Diff("hello", s.DefaultValue.Raw); diff != "" {
 			t.Errorf("s: default value raw diff(-want +got): %s", diff)
 		}
 	}
 
-	// input フィールドの既定値が取り込まれる (落とすと、既定値を持つ必須フィールドを省いたクエリが検証で弾かれる)
+	// Default values of input fields are imported (if dropped, queries omitting required fields with defaults fail validation)
 	createInput := doc.Definitions.ForName("CreateInput")
 	if createInput == nil {
 		t.Fatal("CreateInput definition was not parsed")
@@ -186,9 +186,9 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		}
 	}
 
-	// deprecated な要素 (enum の値・引数・input フィールド) にだけ @deprecated が付き、理由が reason 引数に、
-	// 要素の種類が Location に入る。引数と input フィールドの @deprecated を落とすと、それらを使うクエリが
-	// 検証で弾かれる
+	// Only deprecated elements (enum values, arguments, input fields) get @deprecated, with the reason in the reason
+	// argument and the kind of element in Location. If @deprecated on arguments and input fields were dropped,
+	// queries using them would fail validation
 	status := doc.Definitions.ForName("Status")
 	if status == nil {
 		t.Fatal("Status definition was not parsed")
@@ -222,7 +222,7 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		t.Errorf("deprecations diff(-want +got): %s", diff)
 	}
 
-	// repeatable なディレクティブだけが repeatable になる (落とすと、同じ位置に2回書いたクエリが検証で弾かれる)
+	// Only repeatable directives become repeatable (if dropped, queries writing one twice at the same location fail validation)
 	gotRepeatable := make(map[string]bool, len(doc.Directives))
 	for _, directive := range doc.Directives {
 		gotRepeatable[directive.Name] = directive.IsRepeatable
@@ -235,7 +235,7 @@ func TestSchemaFromIntrospection_AllTypeKinds(t *testing.T) {
 		t.Errorf("repeatable directives diff(-want +got): %s", diff)
 	}
 
-	// queryType / mutationType / subscriptionType が schema 定義の operation type として取り込まれる
+	// queryType / mutationType / subscriptionType are imported as the operation types of the schema definition
 	gotOps := make(map[ast.Operation]string)
 	for _, ot := range doc.Schema[0].OperationTypes {
 		gotOps[ot.Operation] = ot.Type
@@ -286,8 +286,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 		want want
 	}{
 		{
-			// 既定値を持たない引数・input フィールドは nil のままにする
-			name: "既定値が無ければnilを返す",
+			// Arguments and input fields without a default value stay nil
+			name: "returns nil when there is no default value",
 			args: args{
 				defaultValue: nil,
 				typ:          ast.NamedType("String", nil),
@@ -297,8 +297,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// 引用符を残すと、スキーマを書き出したときに "\"default \\\"name\\\"\"" と二重に引用される
-			name: "文字列のリテラルは引用符とエスケープを外した値になる",
+			// Keeping the quotes would quote the value twice, as "\"default \\\"name\\\"\"", when writing out the schema
+			name: "a string literal becomes the value without quotes and escapes",
 			args: args{
 				defaultValue: literal(`"default \"name\""`),
 				typ:          ast.NamedType("String", nil),
@@ -308,8 +308,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// リストを 1 つの enum の値として持つと、要素が失われる
-			name: "リストのリテラルは要素を保つ",
+			// Holding a list as a single enum value would lose its elements
+			name: "a list literal keeps its elements",
 			args: args{
 				defaultValue: literal(`[ACTIVE, ARCHIVED]`),
 				typ:          ast.ListType(ast.NonNullNamedType("Status", nil), nil),
@@ -326,8 +326,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// オブジェクトをフィールドの無い値として持つと、{} として書き出される
-			name: "オブジェクトのリテラルはフィールドを保つ",
+			// Holding an object as a value without fields would write it out as {}
+			name: "an object literal keeps its fields",
 			args: args{
 				defaultValue: literal(`{min: 1, max: 10}`),
 				typ:          ast.NamedType("RangeInput", nil),
@@ -344,9 +344,9 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// gqlgen のサーバーは制御文字を GraphQL に無い Go のエスケープ (\x00・\a) で返す。
-			// 引用符ごとの文字列にせず、Go の文字列のリテラルとして読んだ値にする
-			name: "Goのエスケープを含む文字列は、Goの文字列のリテラルとして読んだ値になる",
+			// gqlgen servers return control characters with Go escapes (\x00, \a) that GraphQL does not have.
+			// Instead of keeping the string with its quotes, the value is read as a Go string literal
+			name: "a string with Go escapes becomes the value read as a Go string literal",
 			args: args{
 				defaultValue: literal(`"tab\tnul\x00bell\a"`),
 				typ:          ast.NamedType("String", nil),
@@ -356,8 +356,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// 既定値が null のとき、型の種類 (文字列) の値 "null" にしない
-			name: "nullのリテラルはnullの値になる",
+			// When the default value is null, it does not become the value "null" of the type's kind (string)
+			name: "a null literal becomes a null value",
 			args: args{
 				defaultValue: literal(`null`),
 				typ:          ast.NamedType("ID", nil),
@@ -367,8 +367,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// サーバーが GraphQL のリテラルでない文字列を返しても、エラーにせず書かれたまま残す
-			name: "リテラルとして解釈できない値は、型の種類の値として書かれたまま残す",
+			// Even if the server returns a string that is not a GraphQL literal, it is kept as written instead of being an error
+			name: "a value that cannot be parsed as a literal is kept as written, as a value of the type's kind",
 			args: args{
 				defaultValue: literal(`{min: `),
 				typ:          ast.NamedType("RangeInput", nil),
@@ -378,8 +378,8 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			},
 		},
 		{
-			// 引数の括弧を閉じて別のフィールドを続ける文字列を、最初の値だけ採用して通さない
-			name: "1つの値でない文字列は、書かれたまま残す",
+			// A string that closes the argument parentheses and continues with another field is not let through by taking only the first value
+			name: "a string that is not a single value is kept as written",
 			args: args{
 				defaultValue: literal(`1) other(argument: 2`),
 				typ:          ast.NamedType("Int", nil),
@@ -395,7 +395,7 @@ func TestParser_buildDefaultValue(t *testing.T) {
 			t.Parallel()
 			got := p.buildDefaultValue(tt.args.defaultValue, tt.args.typ)
 
-			// Comment は gqlparser がリテラルの前のコメントを入れる欄で、既定値の内容ではないため比較から外す
+			// Comment is where gqlparser puts comments before a literal; it is not part of the default value, so it is excluded from the comparison
 			opts := []cmp.Option{
 				cmpopts.IgnoreFields(ast.Value{}, "Comment"),
 				cmpopts.IgnoreFields(ast.ChildValue{}, "Comment"),
@@ -407,9 +407,9 @@ func TestParser_buildDefaultValue(t *testing.T) {
 	}
 }
 
-// TestSchemaFromIntrospection_TypeTooDeep は、型の入れ子が introspection クエリの ofType 深さ
-// を超えて切り詰められた (OfType=nil) 応答で、panic ではなくエラーが返ることを確認する。
-// これは仕様違反の応答ではなく valid なスキーマで起き得る唯一のケースで、recover で救う対象。
+// TestSchemaFromIntrospection_TypeTooDeep checks that a response whose type nesting exceeds the ofType depth of
+// the introspection query and was truncated (OfType=nil) returns an error instead of panicking.
+// This is not an out-of-spec response but the only case that can happen with a valid schema, and recover handles it.
 func TestSchemaFromIntrospection_TypeTooDeep(t *testing.T) {
 	t.Parallel()
 
@@ -423,7 +423,7 @@ func TestSchemaFromIntrospection_TypeTooDeep(t *testing.T) {
 			Fields: []*FieldValue{
 				{
 					Name: "deep",
-					// ofType 深さ超過で切り詰められた型を模す (LIST なのに OfType が無い)。
+					// Imitate a type truncated for exceeding the ofType depth (a LIST without OfType).
 					Type: TypeRef{Kind: TypeKindList, OfType: nil},
 				},
 			},
@@ -436,13 +436,13 @@ func TestSchemaFromIntrospection_TypeTooDeep(t *testing.T) {
 	}
 }
 
-// TestSchemaFromIntrospection_InvalidResponse は、GraphQL の仕様から外れた introspection の応答で、
-// panic ではなく errInvalidIntrospection が返ることを確認する。サーバーの応答は信頼できず、組み立てを
-// 続けると nil ポインタの参照か、型の種類が分からないことによる panic になる。
+// TestSchemaFromIntrospection_InvalidResponse checks that an introspection response outside the GraphQL spec
+// returns errInvalidIntrospection instead of panicking. Server responses cannot be trusted, and continuing to
+// build would panic on a nil pointer dereference or an unknown type kind.
 func TestSchemaFromIntrospection_InvalidResponse(t *testing.T) {
 	t.Parallel()
 
-	// queryType と型の一覧以外を差し替えて使う、正しい応答の部品
+	// Parts of a valid response, used with everything except queryType and the type list replaced
 	const (
 		queryType  = `{"kind":"OBJECT","name":"Query","fields":[{"name":"id","args":[],"type":{"kind":"SCALAR","name":"String"}}]}`
 		stringType = `{"kind":"SCALAR","name":"String"}`
@@ -462,102 +462,102 @@ func TestSchemaFromIntrospection_InvalidResponse(t *testing.T) {
 		want want
 	}{
 		{
-			// 型の一覧の null の要素は、名前で引く表を作るときに nil ポインタを参照する
-			name: "型の一覧にnullの要素がある",
+			// A null element in the type list dereferences a nil pointer when building the lookup table by name
+			name: "the type list has a null element",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,null]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "型の名前がnull",
+			name: "a type name is null",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,{"kind":"SCALAR","name":null}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			// LIST・NON_NULL は型の参照にだけ現れ、型の一覧には現れない
-			name: "型の一覧にLISTの型がある",
+			// LIST and NON_NULL appear only in type references, never in the type list
+			name: "the type list has a LIST type",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,{"kind":"LIST","name":"Strings"}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "型の種類が知らないもの",
+			name: "a type kind is unknown",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,{"kind":"TABLE","name":"Row"}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "queryTypeが型の一覧に無い",
+			name: "queryType is not in the type list",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Root"},"types":[` + queryType + `,` + stringType + `]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "mutationTypeの名前がnull",
+			name: "the name of mutationType is null",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"mutationType":{"name":null},"types":[` + queryType + `,` + stringType + `]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "subscriptionTypeが型の一覧に無い",
+			name: "subscriptionType is not in the type list",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"subscriptionType":{"name":"Subscription"},"types":[` + queryType + `,` + stringType + `]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "フィールドの一覧にnullの要素がある",
+			name: "the field list has a null element",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[null]},` + stringType + `]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			// 既定値をリテラルとして解釈できないとき、型の種類から値の種類を決めるため、型の一覧に無い型で panic していた
-			name: "引数の型が型の一覧に無い",
+			// When a default value cannot be parsed as a literal, the value kind is decided from the type kind, so a type not in the type list used to panic
+			name: "an argument type is not in the type list",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"id","args":[{"name":"filter","type":{"kind":"INPUT_OBJECT","name":"Filter"},"defaultValue":"@"}],"type":{"kind":"SCALAR","name":"String"}}]},` + stringType + `]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "unionの型の名前がnull",
+			name: "the name of a union member type is null",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,{"kind":"UNION","name":"Result","possibleTypes":[{"kind":"OBJECT","name":null}]}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "enumの値の一覧にnullの要素がある",
+			name: "the enum value list has a null element",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `,{"kind":"ENUM","name":"Color","enumValues":[null]}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "ディレクティブの一覧にnullの要素がある",
+			name: "the directive list has a null element",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `],"directives":[null]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			name: "ディレクティブの引数の一覧にnullの要素がある",
+			name: "a directive's argument list has a null element",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `],"directives":[{"name":"auth","locations":["FIELD"],"args":[null]}]}}`,
 			},
 			want: want{err: errInvalidIntrospection},
 		},
 		{
-			// 部品だけの応答は正しく、エラーにならない
-			name: "正しい応答はエラーにならない",
+			// A response made only of the parts is valid and not an error
+			name: "a valid response is not an error",
 			args: args{
 				response: `{"__schema":{"queryType":{"name":"Query"},"types":[` + queryType + `,` + stringType + `]}}`,
 			},

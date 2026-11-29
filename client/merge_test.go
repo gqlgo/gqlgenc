@@ -32,7 +32,7 @@ func TestMergeJSONObject(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "新しいキーがそのまま追加される",
+			name: "new keys are added as is",
 			fields: fields{
 				dstJSON: `{}`,
 			},
@@ -48,7 +48,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "重複するスカラーキーは既存値が維持される（先勝ち）",
+			name: "for a duplicate scalar key the existing value is kept (first wins)",
 			fields: fields{
 				dstJSON: `{"name":"existing"}`,
 			},
@@ -64,7 +64,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "重複するオブジェクトキーは再帰的にマージされる",
+			name: "duplicate object keys are merged recursively",
 			fields: fields{
 				dstJSON: `{"profile":{"id":"1"}}`,
 			},
@@ -86,9 +86,9 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			// json/v2 は既定では map のメンバーを反復の順で出力する。並びを決めないと、同じ入力でも
-			// 実行のたびに出力が変わる
-			name: "マージしたオブジェクトのメンバーはキーの昇順に並ぶ",
+			// By default json/v2 outputs map members in iteration order. Without a fixed order, the output
+			// changes on every run even for the same input
+			name: "members of the merged object are sorted by key in ascending order",
 			fields: fields{
 				dstJSON: `{"profile":{"e":"5","c":"3","a":"1"}}`,
 			},
@@ -114,7 +114,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "vの中のmapのメンバーはキーの昇順に並ぶ",
+			name: "members of maps inside v are sorted by key in ascending order",
 			fields: fields{
 				dstJSON: `{}`,
 			},
@@ -132,7 +132,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "重複する同じ長さの配列は要素ごとにマージされる",
+			name: "duplicate arrays of the same length are merged element by element",
 			fields: fields{
 				dstJSON: `{"items":[{"id":"1"}]}`,
 			},
@@ -154,7 +154,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "長さの異なる配列は既存値が維持される",
+			name: "for arrays of different lengths the existing value is kept",
 			fields: fields{
 				dstJSON: `{"items":[{"id":"1"},{"id":"2"}]}`,
 			},
@@ -176,7 +176,7 @@ func TestMergeJSONObject(t *testing.T) {
 			},
 		},
 		{
-			name: "オブジェクトにエンコードされない値はエラー",
+			name: "a value that does not encode to an object is an error",
 			fields: fields{
 				dstJSON: `{}`,
 			},

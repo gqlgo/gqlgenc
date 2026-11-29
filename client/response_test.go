@@ -67,7 +67,7 @@ func TestParseResponse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var body io.Reader = bytes.NewBufferString(tt.responseBody)
-			// gzipで圧縮する場合
+			// When compressing with gzip
 			if tt.gzipResponse {
 				var buf bytes.Buffer
 				gzipWriter := gzip.NewWriter(&buf)
@@ -81,7 +81,7 @@ func TestParseResponse(t *testing.T) {
 				body = &buf
 			}
 
-			// HTTPレスポンスを作成
+			// Create the HTTP response
 			resp := &http.Response{
 				StatusCode: tt.statusCode,
 				Body:       io.NopCloser(body),
@@ -92,11 +92,11 @@ func TestParseResponse(t *testing.T) {
 				resp.Header.Set("Content-Encoding", "gzip")
 			}
 
-			// テスト対象の関数を実行
+			// Call the function under test
 			var result testData
 			err := parseResponse(resp, &result)
 
-			// 期待する結果を検証
+			// Check the expected result
 			if tt.expectError {
 				if err == nil {
 					t.Errorf("Expected error but got nil")
@@ -294,7 +294,7 @@ func TestErrorResponse_Unwrap(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "NetworkErrorはerrors.Asで*HTTPErrorとして取り出せる",
+			name: "NetworkError can be extracted as *HTTPError with errors.As",
 			fields: fields{
 				response: &ErrorResponse{
 					NetworkError: &HTTPError{Code: 500, Message: "Server Error"},
@@ -305,7 +305,7 @@ func TestErrorResponse_Unwrap(t *testing.T) {
 			},
 		},
 		{
-			name: "GqlErrorsはerrors.Asでgqlerror.Listとして取り出せる",
+			name: "GqlErrors can be extracted as gqlerror.List with errors.As",
 			fields: fields{
 				response: &ErrorResponse{
 					GqlErrors: &gqlerror.List{&gqlerror.Error{Message: "GraphQL Error"}},
@@ -316,7 +316,7 @@ func TestErrorResponse_Unwrap(t *testing.T) {
 			},
 		},
 		{
-			name: "両方あるときは両方取り出せる",
+			name: "both can be extracted when both are present",
 			fields: fields{
 				response: &ErrorResponse{
 					NetworkError: &HTTPError{Code: 500, Message: "Server Error"},

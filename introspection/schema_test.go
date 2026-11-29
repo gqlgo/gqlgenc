@@ -16,8 +16,8 @@ import (
 	"github.com/vektah/gqlparser/v2"
 )
 
-// mockRemoteServer は、capability の問い合わせと introspection クエリに別々の応答を返せるリモートサーバー。
-// 受け取ったクエリとヘッダーを記録する。
+// mockRemoteServer is a remote server that can return different responses to the capability query and the
+// introspection query. It records the queries and headers it receives.
 type mockRemoteServer struct {
 	URL string
 
@@ -26,11 +26,11 @@ type mockRemoteServer struct {
 	queries []string
 }
 
-// newMockRemoteServer は mockRemoteServer を起動する。サーバーはテストの終わりに閉じる。
+// newMockRemoteServer starts a mockRemoteServer. The server is closed at the end of the test.
 //
-// introspection クエリには responseFile の内容を返す。capability の問い合わせには
-// capabilityResponseFile の内容を返し、capabilityResponseFile が空なら responseFile の内容を返す。
-// httpErrorStatus が 0 でなければ、どのクエリにもそのステータスのエラーを返す。
+// It returns the content of responseFile for the introspection query. For the capability query it returns the
+// content of capabilityResponseFile, or the content of responseFile if capabilityResponseFile is empty.
+// If httpErrorStatus is not 0, it returns an error with that status for every query.
 func newMockRemoteServer(t *testing.T, responseFile, capabilityResponseFile string, httpErrorStatus int) *mockRemoteServer {
 	t.Helper()
 
@@ -80,7 +80,7 @@ func newMockRemoteServer(t *testing.T, responseFile, capabilityResponseFile stri
 	return mock
 }
 
-// received は、サーバーが受け取ったクエリ (受け取った順) と、最後に受け取ったリクエストのヘッダーを返す。
+// received returns the queries the server received (in the order received) and the headers of the last request.
 func (m *mockRemoteServer) received() ([]string, http.Header) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -91,15 +91,15 @@ func (m *mockRemoteServer) received() ([]string, http.Header) {
 func TestLoadRemoteSchema(t *testing.T) {
 	t.Parallel()
 
-	// withoutOptionalParts は、introspection の任意の部分を使わない読み込みでサーバーが受け取るクエリを返す
+	// withoutOptionalParts returns the queries the server receives when loading without the optional parts of introspection
 	withoutOptionalParts := func() []string {
 		return []string{CapabilityQueryDocument, Introspection}
 	}
 
 	type args struct {
-		// responseFile は introspection クエリへの応答
+		// responseFile is the response to the introspection query
 		responseFile string
-		// capabilityResponseFile は capability の問い合わせへの応答。空なら responseFile を返す
+		// capabilityResponseFile is the response to the capability query. If empty, responseFile is returned
 		capabilityResponseFile string
 		httpErrorStatus        int
 		authorization          string
@@ -108,9 +108,9 @@ func TestLoadRemoteSchema(t *testing.T) {
 	type want struct {
 		err           error
 		authorization string
-		// queries は、サーバーが受け取ったクエリ (受け取った順)
+		// queries are the queries the server received (in the order received)
 		queries []string
-		// validQuery は、取得したスキーマに対して妥当なクエリ。空なら検証しない
+		// validQuery is a query valid against the fetched schema. If empty, it is not validated
 		validQuery string
 	}
 
@@ -120,41 +120,41 @@ func TestLoadRemoteSchema(t *testing.T) {
 		want want
 	}{
 		{
-			// 正常な introspection 結果からスキーマを構築できる。capability の問い合わせに
-			// introspection の型の情報を返さないサーバーには、任意の部分を使わないクエリを送る
-			name: "introspectionで成功する",
+			// A schema can be built from a valid introspection result. A server that returns no information on
+			// the introspection types for the capability query is sent a query without the optional parts
+			name: "succeeds with introspection",
 			args: args{responseFile: "testdata/remote/response_ok.json"},
 			want: want{err: nil, queries: withoutOptionalParts()},
 		},
 		{
-			// interface 実装を含む introspection 結果も構築できる
-			name: "interface実装を含むスキーマで成功する",
+			// An introspection result with interface implementations can also be built
+			name: "succeeds with a schema containing interface implementations",
 			args: args{responseFile: "testdata/remote/response_with_implements.json"},
 			want: want{err: nil, queries: withoutOptionalParts()},
 		},
 		{
-			// フィールドの無い Query 型はバリデーションで弾く
-			name: "不正なスキーマでバリデーションエラー",
+			// A Query type without fields is rejected by validation
+			name: "a validation error for an invalid schema",
 			args: args{responseFile: "testdata/remote/response_invalid_schema.json"},
 			want: want{err: errors.New("OBJECT Query: must define one or more fields"), queries: withoutOptionalParts()},
 		},
 		{
-			// introspection リクエストが HTTP エラーを返した場合。capability の問い合わせの失敗では止まらず、
-			// 続く introspection クエリの失敗を報告する
-			name: "HTTPエラーでクエリ失敗",
+			// When the introspection request returns an HTTP error. A failed capability query does not stop it;
+			// the failure of the following introspection query is reported
+			name: "the query fails on an HTTP error",
 			args: args{httpErrorStatus: http.StatusInternalServerError},
 			want: want{err: errors.New("introspection query failed"), queries: withoutOptionalParts()},
 		},
 		{
-			// endpoint.headers がリクエストに付与される
-			name: "headersがリクエストに付与される",
+			// endpoint.headers are added to the request
+			name: "headers are added to the request",
 			args: args{responseFile: "testdata/remote/response_ok.json", authorization: "Bearer test-token"},
 			want: want{authorization: "Bearer test-token", queries: withoutOptionalParts()},
 		},
 		{
-			// 現行のサーバー。deprecated な引数 (test の old) と input フィールド (Filter.old) を使い、
-			// repeatable なディレクティブ (@tag) を同じ位置に2回書くクエリが、取得したスキーマで検証を通る
-			name: "すべてのcapabilityを持つサーバーからdeprecatedな引数とinputフィールドとrepeatableなディレクティブを取得する",
+			// A current server. A query that uses a deprecated argument (old of test) and input field (Filter.old)
+			// and writes a repeatable directive (@tag) twice at the same location passes validation against the fetched schema
+			name: "fetches deprecated arguments, input fields and repeatable directives from a server with all capabilities",
 			args: args{
 				responseFile:           "testdata/remote/response_deprecated_inputs.json",
 				capabilityResponseFile: "testdata/remote/response_capabilities_all.json",
@@ -171,8 +171,8 @@ func TestLoadRemoteSchema(t *testing.T) {
 			},
 		},
 		{
-			// 任意の部分ができる前のサーバー。使えない部分を含むクエリは拒否されるため、送らない
-			name: "capabilityを持たないサーバーには任意の部分を含まないクエリを送る",
+			// A server from before the optional parts. A query with unsupported parts would be rejected, so it is not sent
+			name: "sends a query without the optional parts to a server without capabilities",
 			args: args{
 				responseFile:           "testdata/remote/response_ok.json",
 				capabilityResponseFile: "testdata/remote/response_capabilities_none.json",
@@ -180,8 +180,8 @@ func TestLoadRemoteSchema(t *testing.T) {
 			want: want{queries: withoutOptionalParts()},
 		},
 		{
-			// capability の問い合わせにエラーを返すサーバー。問い合わせの失敗はエラーにしない
-			name: "capabilityの問い合わせを拒否するサーバーには任意の部分を含まないクエリを送る",
+			// A server that returns an error for the capability query. The failed query is not an error
+			name: "sends a query without the optional parts to a server that rejects the capability query",
 			args: args{
 				responseFile:           "testdata/remote/response_ok.json",
 				capabilityResponseFile: "testdata/remote/response_capabilities_rejected.json",

@@ -15,7 +15,7 @@ import (
 	"github.com/99designs/gqlgen/graphql"
 )
 
-// newUpload はテスト用の一時ファイルを作成して graphql.Upload を返す。
+// newUpload creates a temporary file for tests and returns a graphql.Upload.
 func newUpload(t *testing.T, name, content string) graphql.Upload {
 	t.Helper()
 
@@ -60,8 +60,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 		want want
 	}{
 		{
-			// 単一ファイルは multipart/form-data として送信される
-			name: "単一ファイルのアップロード",
+			// A single file is sent as multipart/form-data
+			name: "uploads a single file",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload!) { uploadFile(file: $file) }",
@@ -84,8 +84,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// 型付き構造体の variables でも、ネストした input 内の Upload を検出できる
-			name: "型付き構造体のネストしたinput内のアップロード",
+			// Even with typed struct variables, an Upload inside a nested input is detected
+			name: "uploads inside a nested input of a typed struct",
 			args: args{
 				operationName: "UploadAvatar",
 				query:         "mutation UploadAvatar($input: AvatarInput!) { uploadAvatar(input: $input) }",
@@ -119,9 +119,9 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// 構造体の配列の中にネストした Upload も収集できる (gqlgo/gqlgenc#292)。
-			// トップレベルの Upload (preview) と、配列要素ごとの Upload (images.N.image) が混在する。
-			name: "構造体の配列内にネストしたアップロード",
+			// Uploads nested in an array of structs are also collected (gqlgo/gqlgenc#292).
+			// A top-level Upload (preview) and per-element Uploads (images.N.image) are mixed.
+			name: "uploads nested in an array of structs",
 			args: args{
 				operationName: "CreateProduct",
 				query:         "mutation CreateProduct($input: NewProductInput!) { createProduct(input: $input) }",
@@ -170,8 +170,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// 複数ファイルはリストの要素ごとに収集される
-			name: "複数ファイルのアップロード",
+			// Multiple files are collected per list element
+			name: "uploads multiple files",
 			args: args{
 				operationName: "UploadFiles",
 				query:         "mutation UploadFiles($files: [Upload!]!) { uploadFiles(files: $files) }",
@@ -198,8 +198,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// Upload を含まない variables は通常の JSON リクエストになる
-			name: "Uploadなしの場合はJSONリクエスト",
+			// Variables without an Upload become a plain JSON request
+			name: "a JSON request when there is no Upload",
 			args: args{
 				operationName: "TestQuery",
 				query:         "query TestQuery { test }",
@@ -214,8 +214,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// nil の *graphql.Upload は null として送信され multipart にはならない
-			name: "nilのUploadポインタはJSONリクエスト",
+			// A nil *graphql.Upload is sent as null and does not make the request multipart
+			name: "a nil Upload pointer gives a JSON request",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload) { uploadFile(file: $file) }",
@@ -232,8 +232,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// 空のファイルリストは multipart にはならない
-			name: "空のファイルリストはJSONリクエスト",
+			// An empty file list does not make the request multipart
+			name: "an empty file list gives a JSON request",
 			args: args{
 				operationName: "UploadFiles",
 				query:         "mutation UploadFiles($files: [Upload!]) { uploadFiles(files: $files) }",
@@ -250,10 +250,10 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// nullable な Upload の変数に生成される graphql.Omittable[*graphql.Upload] の中の Upload も
-			// ファイルのパートとして送信される。Omittable は v1 の MarshalJSON しか持たないため、
-			// 中の値をマーシャラに通さないと JSON の {"File":{},...} として送られる。
-			name: "Omittableに包んだUploadポインタのアップロード",
+			// The Upload inside graphql.Omittable[*graphql.Upload], generated for nullable Upload variables, is
+			// also sent as a file part. Omittable has only the v1 MarshalJSON, so unless the inner value goes
+			// through the marshaler it is sent as the JSON {"File":{},...}.
+			name: "uploads an Upload pointer wrapped in Omittable",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload) { uploadFile(file: $file) }",
@@ -278,8 +278,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// ネストした input の Omittable に包んだ Upload の値も、その位置ごと収集される
-			name: "ネストしたinputのOmittableに包んだUploadのアップロード",
+			// An Upload wrapped in Omittable in a nested input is also collected with its position
+			name: "uploads an Upload wrapped in Omittable in a nested input",
 			args: args{
 				operationName: "UploadAvatar",
 				query:         "mutation UploadAvatar($input: AvatarInput!) { uploadAvatar(input: $input) }",
@@ -313,8 +313,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// nil を設定した Omittable は null として送信され multipart にはならない
-			name: "nilを設定したOmittableのUploadはJSONリクエスト",
+			// An Omittable set to nil is sent as null and does not make the request multipart
+			name: "an Omittable Upload set to nil gives a JSON request",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload) { uploadFile(file: $file) }",
@@ -332,9 +332,9 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// 値を設定していない Omittable は omitzero で省略され multipart にはならない。
-			// variables が空のオブジェクトになるため、variables ごと省略される。
-			name: "値を設定していないOmittableのUploadは省略する",
+			// An Omittable with no value set is omitted by omitzero and does not make the request multipart.
+			// variables becomes an empty object, so variables itself is omitted.
+			name: "omits an Omittable Upload with no value set",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload) { uploadFile(file: $file) }",
@@ -352,9 +352,9 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// File が nil の Upload (必須の Upload! 変数の設定し忘れ) はエラーにする。
-			// 本文を書く goroutine で nil の File を読むと、プロセスごと panic で落ちる。
-			name: "FileがnilのUploadはエラー",
+			// An Upload whose File is nil (a required Upload! variable left unset) is an error.
+			// Reading a nil File in the goroutine writing the body would crash the whole process with a panic.
+			name: "an Upload with a nil File is an error",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload!) { uploadFile(file: $file) }",
@@ -371,8 +371,8 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// ContentType の改行はパートのヘッダーと本文の区切りを壊すため、エラーにする
-			name: "ContentTypeに改行を含むUploadはエラー",
+			// A newline in ContentType breaks the boundary between the part's headers and body, so it is an error
+			name: "an Upload with a newline in ContentType is an error",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload!) { uploadFile(file: $file) }",
@@ -388,10 +388,10 @@ func TestNewPostRequestUpload(t *testing.T) {
 			},
 		},
 		{
-			// ファイル名の " と \ はエスケープし、CR と LF は %0D・%0A にする (mime/multipart の
-			// CreateFormFile と同じ)。改行をそのまま書くと、受け側がファイル名の後ろをパートの
-			// ヘッダー (X-Injected) と本文として読む。
-			name: "ファイル名の引用符と改行はエスケープする",
+			// " and \ in the file name are escaped, and CR and LF become %0D and %0A (the same as mime/multipart's
+			// CreateFormFile). Written as is, a newline would make the receiver read what follows the file name as
+			// part headers (X-Injected) and body.
+			name: "escapes quotes and newlines in the file name",
 			args: args{
 				operationName: "UploadFile",
 				query:         "mutation UploadFile($file: Upload!) { uploadFile(file: $file) }",
@@ -459,7 +459,7 @@ func TestNewPostRequestUpload(t *testing.T) {
 				t.Fatalf("ParseMultipartForm() error = %v", err)
 			}
 
-			// operations フィールドの検証
+			// Check the operations field
 			operations := got.MultipartForm.Value["operations"]
 			if len(operations) != 1 {
 				t.Fatalf("operations field count = %d, want 1", len(operations))
@@ -470,7 +470,7 @@ func TestNewPostRequestUpload(t *testing.T) {
 				}
 			}
 
-			// map フィールドの検証
+			// Check the map field
 			mapValues := got.MultipartForm.Value["map"]
 			if len(mapValues) != 1 {
 				t.Fatalf("map field count = %d, want 1", len(mapValues))
@@ -483,7 +483,7 @@ func TestNewPostRequestUpload(t *testing.T) {
 				t.Errorf("map field diff(-want +got): %s", diff)
 			}
 
-			// ファイルパートの検証
+			// Check the file parts
 			if len(got.MultipartForm.File) != len(tt.want.files) {
 				t.Errorf("file count = %d, want %d", len(got.MultipartForm.File), len(tt.want.files))
 			}

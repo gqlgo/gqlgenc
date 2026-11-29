@@ -32,14 +32,14 @@ func resolveVersion(override string) string {
 
 func main() {
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "gqlgenc は GraphQL スキーマとクエリから型安全な Go クライアントを生成します。")
-		fmt.Fprintln(os.Stderr, "カレントディレクトリ（見つからなければ親を順に遡って）見つかる .gqlgenc.yml を読み、設定どおりにコードを生成します。")
-		fmt.Fprintln(os.Stderr, "設定ファイルを引数で指定した場合、設定内の相対パスは各設定ファイルのディレクトリを基準に解決します。")
+		fmt.Fprintln(os.Stderr, "gqlgenc generates a type-safe Go client from a GraphQL schema and queries.")
+		fmt.Fprintln(os.Stderr, "It reads the .gqlgenc.yml found in the current directory (or, if not found, in its parents in order) and generates code as configured.")
+		fmt.Fprintln(os.Stderr, "When configuration files are given as arguments, relative paths in each configuration are resolved against that file's directory.")
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "Usage:")
-		fmt.Fprintln(os.Stderr, "  gqlgenc                     設定ファイルのあるディレクトリで実行し、コードを生成する")
-		fmt.Fprintln(os.Stderr, "  gqlgenc <設定ファイル>...    指定した設定ファイルを順に処理する (パッケージ情報のロードを共有するため複数プロセスより高速)")
-		fmt.Fprintln(os.Stderr, "  gqlgenc -version            バージョンを表示する")
+		fmt.Fprintln(os.Stderr, "  gqlgenc                     run in the directory of the configuration file and generate code")
+		fmt.Fprintln(os.Stderr, "  gqlgenc <config file>...    process the given configuration files in order (faster than multiple processes because package loading is shared)")
+		fmt.Fprintln(os.Stderr, "  gqlgenc -version            print the version")
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "Flags:")
 		flag.PrintDefaults()

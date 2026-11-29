@@ -3,11 +3,11 @@ schema {
 }
 
 type Query {
-  # input / custom scalar / enum を持つ Input を受け取り object を返す
+  # Takes an Input with an input / custom scalar / enum and returns an object
   searchInput(input: SearchInput!): InputResult!
-  # union を返す。inline fragment で各メンバーを選択する
+  # Returns a union. Each member is selected with an inline fragment
   searchNodes(filter: SearchFilter!): [SearchResult!]!
-  # interface を返す
+  # Returns an interface
   node(id: ID!): Node
 }
 
@@ -18,7 +18,7 @@ input SearchInput {
   page: PageInput
   createdAfter: Timestamp
   meta: Raw
-  # 入れ子リスト経由でのみ到達する nested input。collector が 1 段しか剥がさないと生成漏れする
+  # A nested input reachable only through a nested list. It is missed if the collector unwraps only one level
   filters: [[FilterInput!]!]
 }
 
@@ -31,9 +31,9 @@ input PageInput {
   size: Int!
 }
 
-# 対応する Go 型を bind.type.named でバインドした custom scalar (→ その型)
+# A custom scalar bound to a Go type with bind.type.named (→ that type)
 scalar Timestamp
-# 対応する型が無い custom scalar (→ graphql.String)
+# A custom scalar with no corresponding type (→ graphql.String)
 scalar Raw
 
 enum Status {

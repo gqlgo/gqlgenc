@@ -26,7 +26,7 @@ import (
 func TestLoadSchema(t *testing.T) {
 	t.Parallel()
 
-	// introspection に応えるサーバー。スキーマは testdata/integration/basic のもの
+	// A server answering introspection. The schema is the one in testdata/integration/basic
 	srv := handler.New(basicschema.NewExecutableSchema(basicschema.Config{Resolvers: &basicschema.Resolver{}}))
 	srv.AddTransport(transport.POST{})
 	srv.Use(extension.Introspection{})
@@ -34,21 +34,21 @@ func TestLoadSchema(t *testing.T) {
 	t.Cleanup(remote.Close)
 
 	type fields struct {
-		// schemaFiles は、スキーマのファイルの名前と内容。テストごとの一時ディレクトリに書く
+		// schemaFiles are the names and contents of the schema files, written to each test's temporary directory
 		schemaFiles map[string]string
 	}
 
 	type args struct {
-		// schemaFiles は設定の SchemaFiles。一時ディレクトリからの相対パスで書く
+		// schemaFiles is the configuration's SchemaFiles, written as paths relative to the temporary directory
 		schemaFiles       []string
 		endpoint          *config.EndPointConfig
 		federationVersion int
 	}
 
 	type want struct {
-		// typeNames は、読み込んだスキーマが持つ型のうち、確かめる型の名前
+		// typeNames are the names of the types in the loaded schema to check
 		typeNames []string
-		// directiveNames は、読み込んだスキーマが持つディレクティブのうち、確かめるディレクティブの名前
+		// directiveNames are the names of the directives in the loaded schema to check
 		directiveNames []string
 		err            error
 	}
@@ -60,7 +60,7 @@ func TestLoadSchema(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "複数のファイルのスキーマを1つにして読み込む",
+			name: "loads the schemas of several files as one",
 			fields: fields{
 				schemaFiles: map[string]string{
 					"query.graphql": "type Query { todos: [Todo!]! }",
@@ -75,8 +75,8 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			// gqlgen の LoadSchema と同じく、Query 型の無いスキーマには空の Query 型を補う
-			name: "Query型が無いスキーマにはQuery型を補う",
+			// Like gqlgen's LoadSchema, an empty Query type is added to a schema without one
+			name: "adds a Query type to a schema without one",
 			fields: fields{
 				schemaFiles: map[string]string{
 					"todo.graphql": "type Todo { id: ID! }",
@@ -90,9 +90,9 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			// schema.federation.version を指定すると、@key などの federation のディレクティブを
-			// 定義していないスキーマでも読み込める
-			name: "federationのバージョンを指定するとfederationのディレクティブを足す",
+			// With schema.federation.version, schemas that do not define federation directives such as @key
+			// can still be loaded
+			name: "adds the federation directives when a federation version is given",
 			fields: fields{
 				schemaFiles: map[string]string{
 					"todo.graphql": `type Query { todo: Todo } type Todo @key(fields: "id") { id: ID! }`,
@@ -108,7 +108,7 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			name: "federationのバージョンを指定しなければfederationのディレクティブはエラー",
+			name: "federation directives are an error without a federation version",
 			fields: fields{
 				schemaFiles: map[string]string{
 					"todo.graphql": `type Query { todo: Todo } type Todo @key(fields: "id") { id: ID! }`,
@@ -122,7 +122,7 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			name: "スキーマのファイルが無ければエラー",
+			name: "an error when the schema file does not exist",
 			args: args{
 				schemaFiles: []string{"missing.graphql"},
 			},
@@ -131,8 +131,8 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			// schema.endpoint を指定すると、サーバーへ introspection クエリを送ってスキーマを作る
-			name: "endpointを指定するとサーバーからintrospectionで取得する",
+			// With schema.endpoint, an introspection query is sent to the server to build the schema
+			name: "fetches the schema from the server with introspection when endpoint is given",
 			args: args{
 				endpoint: &config.EndPointConfig{URL: remote.URL},
 			},
@@ -141,7 +141,7 @@ func TestLoadSchema(t *testing.T) {
 			},
 		},
 		{
-			name: "endpointのサーバーに届かなければエラー",
+			name: "an error when the endpoint server cannot be reached",
 			args: args{
 				endpoint: &config.EndPointConfig{URL: "http://127.0.0.1:0/graphql"},
 			},
@@ -203,7 +203,7 @@ func TestBindTypes(t *testing.T) {
 		timeModel   = "github.com/99designs/gqlgen/graphql.Time"
 	)
 
-	// newSchema は、テストごとのスキーマを作る。bindTypes が Implements を並べ替えるため使い回さない
+	// newSchema builds a schema per test. bindTypes sorts Implements, so schemas are not reused
 	newSchema := func() *ast.Schema {
 		return gqlparser.MustLoadSchema(&ast.Source{
 			Name: "schema.graphql",
@@ -220,13 +220,13 @@ type Query { user: User }`,
 	}
 
 	type want struct {
-		// userImplements は、User が実装する interface の名前
+		// userImplements are the names of the interfaces User implements
 		userImplements []string
-		// userModel は、type User の束縛先の Go 型
+		// userModel is the Go type type User is bound to
 		userModel []string
-		// dateModel は、scalar Date の束縛先の Go 型
+		// dateModel is the Go type scalar Date is bound to
 		dateModel []string
-		// configModels は、bindTypes の後の設定の bind.type.named
+		// configModels is the configuration's bind.type.named after bindTypes
 		configModels map[string]string
 		err          error
 	}
@@ -237,8 +237,8 @@ type Query { user: User }`,
 		want want
 	}{
 		{
-			// model を生成しない設定では modelgen が動かないため、束縛の無い custom scalar に既定の型を補う
-			name: "interfaceを名前順に並べ、束縛の無いcustom scalarをgraphql.Stringへ束縛する",
+			// modelgen does not run in a configuration that generates no models, so unbound custom scalars get the default type
+			name: "sorts interfaces by name and binds unbound custom scalars to graphql.String",
 			args: args{
 				cfg: &config.Config{},
 			},
@@ -249,8 +249,8 @@ type Query { user: User }`,
 			},
 		},
 		{
-			// gqlgen の Init() は束縛を書き足すが、設定の値は変えない
-			name: "bind.type.namedの束縛を使い、設定の値は書き換えない",
+			// gqlgen's Init() adds bindings, but the configuration values are not changed
+			name: "uses the bindings of bind.type.named without rewriting the configuration values",
 			args: args{
 				cfg: &config.Config{
 					Models: map[string]string{"Date": timeModel},
@@ -263,9 +263,9 @@ type Query { user: User }`,
 			},
 		},
 		{
-			// bind.type.packages のパッケージにある、スキーマの型と同じ名前の Go 型へ束縛する。
-			// "パッケージ名.型名" の短縮形の束縛は、import パスを含む形へ直す
-			name: "bind.type.packagesのパッケージの同じ名前の型へ束縛し、短縮形の束縛を直す",
+			// Binds to the Go type with the same name as the schema type in the bind.type.packages packages.
+			// A binding in the short form "package.Type" is expanded to the form with the import path
+			name: "binds to the type with the same name in bind.type.packages and expands short-form bindings",
 			args: args{
 				cfg: &config.Config{
 					TypeAutobind: []string{"github.com/Yamashou/gqlgenc/v3/testdata/integration/basic/domain"},
@@ -280,9 +280,9 @@ type Query { user: User }`,
 			},
 		},
 		{
-			// 存在しないパッケージは型を持たない空のパッケージとしてロードされるため、黙ってどの型も
-			// 束縛しないまま生成を続けないよう、gqlgen の autobind と同じくエラーにする
-			name: "bind.type.packagesに存在しないパッケージがあればエラー",
+			// A nonexistent package is loaded as an empty package without types, so, like gqlgen's autobind, it is an
+			// error, to avoid silently continuing generation without binding any type
+			name: "an error when bind.type.packages has a nonexistent package",
 			args: args{
 				cfg: &config.Config{
 					TypeAutobind: []string{"example.com/does/not/exist"},
@@ -294,9 +294,9 @@ type Query { user: User }`,
 			},
 		},
 		{
-			// bind.fragment.packages はフラグメントを束縛するときにしか引かないため、フラグメントの有無に
-			// よらず、束縛を探す前に確かめる
-			name: "bind.fragment.packagesに存在しないパッケージがあればエラー",
+			// bind.fragment.packages is only looked up when binding fragments, so it is checked before looking for
+			// bindings, whether or not there are fragments
+			name: "an error when bind.fragment.packages has a nonexistent package",
 			args: args{
 				cfg: &config.Config{
 					FragmentAutobind: []string{"example.com/does/not/exist"},
@@ -330,7 +330,7 @@ type Query { user: User }`,
 				gotUserModel = []string(got.Models["User"].Model)
 				gotDateModel = []string(got.Models["Date"].Model)
 
-				// 事後条件: 次の設定へ引き継ぐ gqlgen の設定は、今回のものになる
+				// Postcondition: the gqlgen configuration carried over to the next configuration is this one
 				if cache.gqlgen != got {
 					t.Errorf("cache.gqlgen = %p, want %p", cache.gqlgen, got)
 				}
@@ -362,7 +362,7 @@ func TestBindDefaultScalars(t *testing.T) {
 	}
 
 	type want struct {
-		// models は、built-in でない scalar の束縛先の Go 型
+		// models are the Go types the non-built-in scalars are bound to
 		models map[string][]string
 	}
 
@@ -372,8 +372,8 @@ func TestBindDefaultScalars(t *testing.T) {
 		want   want
 	}{
 		{
-			// 対応する Go 型が無い custom scalar は graphql.String を既定にする
-			name: "対応型が無いcustom scalarはgraphql.Stringを既定にする",
+			// A custom scalar without a corresponding Go type defaults to graphql.String
+			name: "a custom scalar without a corresponding type defaults to graphql.String",
 			fields: fields{
 				schema: "type Query { f: Unbound }\nscalar Unbound",
 				models: gqlgenconfig.TypeMap{},
@@ -383,8 +383,8 @@ func TestBindDefaultScalars(t *testing.T) {
 			},
 		},
 		{
-			// autobind / models: で既に束縛済みの scalar はその型を維持し graphql.String で上書きしない
-			name: "既に束縛済みのcustom scalarは上書きせずその型を維持する",
+			// A scalar already bound by autobind / models: keeps its type and is not overwritten with graphql.String
+			name: "an already bound custom scalar keeps its type and is not overwritten",
 			fields: fields{
 				schema: "type Query { f: Bound }\nscalar Bound",
 				models: gqlgenconfig.TypeMap{"Bound": {Model: gqlgenconfig.StringList{boundModel}}},
@@ -402,9 +402,9 @@ func TestBindDefaultScalars(t *testing.T) {
 			schema := gqlparser.MustLoadSchema(&ast.Source{Input: tt.fields.schema})
 			bindDefaultScalars(schema, tt.fields.models)
 
-			// 本番では built-in scalar (String など) は injectBuiltins で先に束縛されるが、
-			// このテストは bindDefaultScalars を単体で呼ぶため built-in も graphql.String 化される。
-			// よって custom scalar だけを確かめる。
+			// In production, built-in scalars (such as String) are bound first by injectBuiltins, but
+			// this test calls bindDefaultScalars alone, so built-ins also become graphql.String.
+			// Therefore only custom scalars are checked.
 			got := make(map[string][]string)
 			for _, name := range slices.Sorted(maps.Keys(tt.fields.models)) {
 				if definition := schema.Types[name]; definition != nil && !definition.BuiltIn {

@@ -13,7 +13,7 @@ import (
 func TestGenCode(t *testing.T) {
 	t.Parallel()
 
-	// namedType は、パッケージに属さない名前付きの型を作る (生成ファイルと同じパッケージの型にあたる)
+	// namedType builds a named type that belongs to no package (a type in the same package as the generated file)
 	namedType := func(name string) *types.Named {
 		return types.NewNamed(types.NewTypeName(0, nil, name, nil), types.NewStruct(nil, nil), nil)
 	}
@@ -33,8 +33,8 @@ func TestGenCode(t *testing.T) {
 		want want
 	}{
 		{
-			// go/types に struct を書かせると "json:\"id\"" になり、読みにくく検索もしにくい (gqlgo/gqlgenc#326)
-			name: "フラグメントの無い型は、型の宣言だけを書き、タグをraw文字列で書く",
+			// Letting go/types write the struct gives "json:\"id\"", which is hard to read and search (gqlgo/gqlgenc#326)
+			name: "for a type without fragments, writes only the type declaration with tags as raw strings",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetUser_User",
@@ -55,8 +55,8 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// go/types は空の interface を interface{} と書く。any に揃える
-			name: "空のinterfaceはanyと書く",
+			// go/types writes an empty interface as interface{}. It is written as any instead
+			name: "writes an empty interface as any",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetItem_Item",
@@ -73,8 +73,8 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// フラグメントスプレッドは json:"-" のフィールドにして、同じ JSON オブジェクトからデコードする
-			name: "フラグメントスプレッドを持つ型は、plainとフラグメントの型へデコードする",
+			// Fragment spreads become json:"-" fields, decoded from the same JSON object
+			name: "a type with fragment spreads decodes into plain and the fragment types",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetUser_User",
@@ -118,9 +118,9 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// __typename は具体型の名前で返るため、interface の Node は実装する具体型の case でデコードする。
-			// Go のフィールド名は HTTPError でも、case は GraphQL の型名 HttpError にする
-			name: "インラインフラグメントを持つ型は、__typenameが満たす具体型のcaseで枝をデコードする",
+			// __typename is returned as the name of the concrete type, so the interface Node is decoded in the cases
+			// of the concrete types implementing it. The Go field name is HTTPError, but the case uses the GraphQL type name HttpError
+			name: "a type with inline fragments decodes the branches in the cases of the concrete types __typename satisfies",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "Files_Files",
@@ -182,8 +182,8 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// json/v2 は JSON にできるフィールドの無い struct をエラーにするため、plain を通さない
-			name: "フラグメントだけの型は、plainを通さない",
+			// json/v2 rejects structs with no fields that can be JSON, so plain is not used
+			name: "a type with only fragments does not go through plain",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "UserFragment",
@@ -217,8 +217,8 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// 実装する型の無い interface への型条件は、どの __typename でも値が入らない
-			name: "満たす具体型の無いインラインフラグメントだけなら、switchを書かない",
+			// A type condition on an interface with no implementing types is filled for no __typename
+			name: "writes no switch when there are only inline fragments satisfied by no concrete type",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetNode_Node",
@@ -251,8 +251,8 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// getter はフラグメントのフィールドにも生成する
-			name: "generateGettersがtrueなら、フィールドごとにgetterを書く",
+			// Getters are generated for fragment fields too
+			name: "writes a getter for each field when generateGetters is true",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetUser_User",
@@ -300,7 +300,7 @@ func TestGenCode(t *testing.T) {
 func TestTypenameCases(t *testing.T) {
 	t.Parallel()
 
-	// inlineFragment は、型条件 typeCondition を possibleTypes の具体型が満たすインラインフラグメントを作る
+	// inlineFragment builds an inline fragment whose type condition typeCondition is satisfied by the concrete types possibleTypes
 	inlineFragment := func(typeCondition string, possibleTypes ...string) *codegen.Field {
 		return &codegen.Field{Name: typeCondition, Type: nil, TypeKind: codegen.InlineFragment, PossibleTypes: possibleTypes}
 	}
@@ -319,8 +319,8 @@ func TestTypenameCases(t *testing.T) {
 		want want
 	}{
 		{
-			// Object 型への型条件は、型条件の名前がそのまま __typename になる
-			name: "Object型への型条件は、型ごとに1つのcaseになる",
+			// For a type condition on an Object type, the name of the type condition is the __typename as is
+			name: "type conditions on Object types give one case per type",
 			args: args{
 				inlineFragments: []*codegen.Field{
 					inlineFragment("Document", "Document"),
@@ -335,9 +335,9 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
-			// __typename は具体型の名前なので、interface の名前の case では一致しない (gqlgo/gqlgenc#325)。
-			// 同じ枝の組み合わせをデコードする具体型は 1 つの case にまとめる
-			name: "interfaceへの型条件は、実装する具体型を1つのcaseにまとめる",
+			// __typename is the name of a concrete type, so it never matches a case with the interface name (gqlgo/gqlgenc#325).
+			// Concrete types that decode the same combination of branches are merged into one case
+			name: "a type condition on an interface merges the implementing concrete types into one case",
 			args: args{
 				inlineFragments: []*codegen.Field{
 					inlineFragment("Node", "Document", "Image"),
@@ -350,9 +350,9 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
-			// Lean の case_fragments_eq の「先頭でない既存の case に入る」場合。Item は Document の case を
-			// 読み飛ばし、同じ組み合わせ (Node だけ) をデコードする Image の case へまとまる
-			name: "同じ組み合わせの具体型は、先頭でないcaseにもまとめる",
+			// The "joins an existing case that is not the first" case of Lean's case_fragments_eq. Item skips the
+			// Document case and joins the Image case, which decodes the same combination (only Node)
+			name: "concrete types with the same combination are merged into a case that is not the first",
 			args: args{
 				inlineFragments: []*codegen.Field{
 					inlineFragment("Document", "Document"),
@@ -367,9 +367,9 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
-			// Document は Document・File・Node の 3 つの型条件を満たし、Image は File と Node だけを、
-			// Item は Node だけを満たす
-			name: "1つの具体型が複数の型条件を満たすときは、そのcaseに該当する枝をすべて入れる",
+			// Document satisfies the three type conditions Document, File and Node, Image only File and Node,
+			// and Item only Node
+			name: "when one concrete type satisfies several type conditions, its case gets all matching branches",
 			args: args{
 				inlineFragments: []*codegen.Field{
 					inlineFragment("Document", "Document"),
@@ -404,8 +404,8 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
-			// 実装する型の無い interface への型条件は、どの __typename でも値が入らない
-			name: "満たす具体型の無い型条件は、どのcaseにも入らない",
+			// A type condition on an interface with no implementing types is filled for no __typename
+			name: "a type condition satisfied by no concrete type goes into no case",
 			args: args{
 				inlineFragments: []*codegen.Field{
 					inlineFragment("Draft"),
@@ -419,7 +419,7 @@ func TestTypenameCases(t *testing.T) {
 			},
 		},
 		{
-			name: "インラインフラグメントが無ければ、caseを作らない",
+			name: "makes no cases when there are no inline fragments",
 			args: args{
 				inlineFragments: nil,
 			},

@@ -9,7 +9,7 @@ linters:
     - dupword # Lint to detect redundant words, disabled as unnecessary
     - errname # No need to restrict error variable names, so ignoring
     - exhaustruct
-    - exhaustruct_v5 # exhaustruct の後継。exhaustruct と同じ理由で無効化
+    - exhaustruct_v5 # Successor of exhaustruct. Disabled for the same reason as exhaustruct
     - funlen
     - gochecknoglobals
     - gochecknoinits
@@ -32,10 +32,10 @@ linters:
     - testpackage
     - varnamelen # No need to restrict variable name length, so disabled
     - wsl
-    - wsl_v5 # wsl の後継。wsl と同じ理由で無効化
-    - gosmopolitan # 日本語のコメント・テスト名を規約として使用しているため無効化
-    - noinlineerr # if err := f(); err != nil は Go の慣用句であり生成コードも使用するため無効化
-    - gomodguard # deprecated。後継の gomodguard_v2 が default: all で有効になる
+    - wsl_v5 # Successor of wsl. Disabled for the same reason as wsl
+    - gosmopolitan # Disabled: comments and test names may contain non-ASCII text
+    - noinlineerr # Disabled: if err := f(); err != nil is a Go idiom and the generated code uses it too
+    - gomodguard # Deprecated. Its successor gomodguard_v2 is enabled by default: all
     - err113 # enable to define dynamic error variables
   settings:
     depguard: # The file judgment is made against the absolute path, so you always need to put ** at the beginning.
@@ -73,9 +73,9 @@ linters:
       require-specific: true
       allow-unused: false
     exhaustive:
-      default-signifies-exhaustive: true # default 節があれば全ケース列挙を要求しない
+      default-signifies-exhaustive: true # Do not require listing every case when there is a default clause
     goconst:
-      ignore-tests: true # テーブル駆動テストでは期待値の文字列を意図的に繰り返すため
+      ignore-tests: true # Table-driven tests repeat expected strings on purpose
     perfsprint:
       strconcat: false # Ignoring advice to change fmt.Sprintf("%s a", text) to text + "a" for now
     staticcheck:

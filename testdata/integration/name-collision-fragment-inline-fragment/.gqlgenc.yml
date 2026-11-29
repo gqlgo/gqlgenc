@@ -1,4 +1,4 @@
-# フラグメントの名前とインラインフラグメントの型条件が同じ名前 (どちらも Go のフィールド Item になる)。生成が失敗することを検証する。
+# A fragment's name and an inline fragment's type condition are the same (both become the Go field Item). Checks that generation fails.
 schema:
   files:
     - ./schema/*.graphql

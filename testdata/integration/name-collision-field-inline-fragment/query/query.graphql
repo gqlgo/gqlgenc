@@ -1,5 +1,5 @@
-# フィールドの別名 (Item) とインラインフラグメントの型条件 (Item) が、同じ Go のフィールド名 Item になる。
-# 片方が生成型から落ちるため、生成をエラーにする。
+# The field alias (Item) and the inline fragment's type condition (Item) become the same Go field name Item.
+# One of them would be dropped from the generated type, so generation reports an error.
 query AliasEqualsTypeCondition($id: ID!) {
   node(id: $id) {
     Item: id

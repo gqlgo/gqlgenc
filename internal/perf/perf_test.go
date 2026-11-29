@@ -12,7 +12,7 @@ import (
 func TestWriteReport(t *testing.T) {
 	t.Parallel()
 
-	// base は、最初の段階を始めた時刻
+	// base is the time the first stage started
 	base := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
 	type args struct {
@@ -30,7 +30,7 @@ func TestWriteReport(t *testing.T) {
 		want want
 	}{
 		{
-			name: "段階ごとに開始時刻・所要時間・割合を書き入れ子の段階は字下げする",
+			name: "writes the start time, duration and share of each stage, indenting nested stages",
 			args: args{
 				records: []Record{
 					{Name: "loadSchema", Start: base, Duration: 100 * time.Millisecond},
@@ -50,8 +50,8 @@ func TestWriteReport(t *testing.T) {
 			},
 		},
 		{
-			// 並行に動いた段階は、全体の時間を延ばさない
-			name: "全体の時間は最も早い開始から最も遅い終了までにする",
+			// Stages that ran concurrently do not extend the total time
+			name: "the total time runs from the earliest start to the latest end",
 			args: args{
 				records: []Record{
 					{Name: "bindTypes/gqlgen.Init", Start: base, Duration: 200 * time.Millisecond},
@@ -69,8 +69,8 @@ func TestWriteReport(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 記録が無い (-timing を付けたが、設定ファイルの読み込みより前に失敗した)
-			name: "記録が無ければ何も書かない",
+			// Boundary: no records (-timing was given, but it failed before reading the configuration file)
+			name: "writes nothing when there are no records",
 			args: args{
 				records: nil,
 			},

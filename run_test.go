@@ -149,7 +149,7 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 						OptionalMatrix: &[][]string{
 							{"x", "y"},
 						},
-						// 入れ子リストの union ([[Profile!]!]!) は [][]* 単一ポインタで生成され __typename で判別される
+						// A union in a nested list ([[Profile!]!]!) is generated as [][]* with a single pointer and told apart by __typename
 						ProfileGrid: [][]*domain.UserOperation_Article_ProfileGrid{
 							{
 								{
@@ -166,12 +166,12 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 					Metadata: &domain.UserOperation_Metadata{
 						ID:   "metadata-1",
 						Data: new(`{"key":"value","number":123}`),
-						// scalar Map (map[string]any) のデコード回帰テスト (gqlgo/gqlgenc#76)
+						// Regression test for decoding scalar Map (map[string]any) (gqlgo/gqlgenc#76)
 						Properties: &map[string]any{
 							"propKey1": "123",
 							"propKey2": "test",
 						},
-						// int ベース enum バインド (@goModel/@goEnum) のデコード回帰テスト (gqlgo/gqlgenc#229)
+						// Regression test for decoding an int-based enum binding (@goModel/@goEnum) (gqlgo/gqlgenc#229)
 						Level: domain.LevelHigh,
 					},
 					User: domain.UserOperation_User{
@@ -252,69 +252,69 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			// foo_bar と fooBar が同じ Go フィールド名 FooBar に衝突するケース (gqlgo/gqlgenc#108)。
-			// model 指定だが Object 型は input/enum のみ生成する filter で model_gen.go から
-			// 除去される (model_gen.go は宣言を持たない) ため、衝突は model_gen.go ではなくクエリ応答型
-			// GetObject_Object の生成時に表面化する。生成が失敗するので、model_gen.go は残らない。
+			// foo_bar and fooBar collide on the same Go field name FooBar (gqlgo/gqlgenc#108).
+			// model is set, but Object types are removed from model_gen.go by the filter that generates only
+			// inputs/enums (model_gen.go has no declarations), so the collision surfaces not in model_gen.go but when
+			// generating the query response type GetObject_Object. Generation fails, so no model_gen.go is left.
 			name:            "duplicate fields test - should fail with a Go field name collision in the query type",
 			testDir:         "testdata/integration/duplicate-fields/",
 			wantErr:         true,
 			wantErrContains: `GetObject_Object map to the same Go field name "FooBar"`,
 		},
 		{
-			// 別名 Item のフィールドと ... on Item はどちらも Go のフィールド Item になる。
-			// 従来はエラーにならず、別名 Item のフィールドが生成型から黙って落ちていた
+			// A field aliased Item and ... on Item both become the Go field Item.
+			// Previously this was not an error, and the field aliased Item was silently dropped from the generated type
 			name:            "field alias equal to an inline fragment type condition - should fail with a Go field name collision",
 			testDir:         "testdata/integration/name-collision-field-inline-fragment/",
 			wantErr:         true,
 			wantErrContains: `field Item and inline fragment on Item in AliasEqualsTypeCondition_Node map to the same Go field name "Item"`,
 		},
 		{
-			// ...Item と ... on Item はどちらも Go のフィールド Item になる。
-			// 従来はエラーにならず、インラインフラグメントの枝が生成型から黙って落ちていた
+			// ...Item and ... on Item both become the Go field Item.
+			// Previously this was not an error, and the inline fragment branch was silently dropped from the generated type
 			name:            "fragment name equal to an inline fragment type condition - should fail with a Go field name collision",
 			testDir:         "testdata/integration/name-collision-fragment-inline-fragment/",
 			wantErr:         true,
 			wantErrContains: `fragment spread Item and inline fragment on Item in SpreadEqualsTypeCondition_Node map to the same Go field name "Item"`,
 		},
 		{
-			// query Payload と fragment Payload はどちらも Go の型 Payload になる。
-			// 従来は型 Payload を 2 回宣言し、生成したコードがコンパイルできなかった
+			// query Payload and fragment Payload both become the Go type Payload.
+			// Previously the type Payload was declared twice, and the generated code did not compile
 			name:            "operation and fragment with the same name - should fail with a Go type name collision",
 			testDir:         "testdata/integration/type-name-collision-operation-fragment/",
 			wantErr:         true,
 			wantErrContains: `fragment Payload and operation Payload generate the same Go type name "Payload"`,
 		},
 		{
-			// fragment Q_Payload の型が、query Q の payload の型 Q_Payload と同じ名前になる。
-			// 従来は後の型が先の型を上書きし、Q の payload から message が黙って落ちていた
+			// The type of fragment Q_Payload gets the same name as Q_Payload, the type of payload in query Q.
+			// Previously the later type overwrote the earlier one, and message was silently dropped from Q's payload
 			name:            "fragment name equal to a nested type name - should fail with a Go type name collision",
 			testDir:         "testdata/integration/type-name-collision-fragment-nested-type/",
 			wantErr:         true,
 			wantErrContains: `field payload in Q and fragment Q_Payload generate the same Go type name "Q_Payload"`,
 		},
 		{
-			// UC1 (generate.model.file 未指定) で enum を autobind/@goModel のいずれにも束縛せず
-			// クエリのリーフとして選択すると、panic ではなく型名を含むエラーで失敗する (#4 回帰)。
-			// これはリーフ型を解決する CreateResponseTypes (GoTypeGenerator) 側の経路。
+			// In UC1 (generate.model.file not set), selecting an enum bound by neither autobind nor @goModel as a
+			// query leaf fails with an error containing the type name instead of panicking (#4 regression).
+			// This is the path in CreateResponseTypes (GoTypeGenerator), which resolves leaf types.
 			name:            "unbound enum test - should fail with a clean error, not panic",
 			testDir:         "testdata/integration/unbound-enum/",
 			wantErr:         true,
 			wantErrContains: `no Go model is bound for GraphQL type "Status"`,
 		},
 		{
-			// UC1 で未束縛の input 型を変数に使うケース。リーフ ok は Boolean (built-in) で
-			// 束縛されるため CreateResponseTypes は成功し、未束縛は変数 SearchFilter を解決する
-			// CreateOperations (OperationGenerator) 側でエラーになる (#4 の OperationGenerator 経路)。
+			// An unbound input type used as a variable in UC1. The leaf ok is bound as Boolean (built-in), so
+			// CreateResponseTypes succeeds, and the unbound type is an error in CreateOperations (OperationGenerator),
+			// which resolves the variable SearchFilter (the OperationGenerator path of #4).
 			name:            "unbound input variable test - should fail in the operation generator",
 			testDir:         "testdata/integration/unbound-input/",
 			wantErr:         true,
 			wantErrContains: `failed to create operations: no Go model is bound for GraphQL type "SearchFilter"`,
 		},
 		{
-			// 束縛先のパッケージを読み込めないと (ここではビルド制約ですべてのファイルが外れる)、
-			// そのパッケージの型はどれも束縛されず、enum Status は未束縛として失敗する。束縛先に
-			// 型が無いという設定の不備と見分けられるよう、エラーにパッケージの読み込みエラーを添える。
+			// When a bound package cannot be loaded (here every file is excluded by build constraints), none of its
+			// types are bound, and enum Status fails as unbound. The package load error is attached to the error so it
+			// can be told apart from a configuration mistake where the bound package has no such type.
 			name:            "bind unloadable package test - should report the package load error",
 			testDir:         "testdata/integration/bind-unloadable-package/",
 			wantErr:         true,
@@ -340,7 +340,7 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 				case tt.wantErrContains != "" && !strings.Contains(err.Error(), tt.wantErrContains):
 					t.Errorf("run() error = %q, want it to contain %q", err, tt.wantErrContains)
 				}
-				return // エラーが期待される場合はここでテストを終了
+				return // When an error is expected, the test ends here
 			}
 			if err != nil {
 				t.Errorf("run() error = %v", err)
@@ -388,9 +388,9 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 					t.Errorf("integrationTest mismatch (-want +got):\n%s", diff)
 				}
 			}
-			// Query with list-type variables (旧 listvars: スカラーリスト [ID!]! / Input リスト
-			// [FilterInput!]! / 入れ子リスト [[String!]] が構造を保ってエンコードされ、実サーバが
-			// 受理することを検証する)
+			// Query with list-type variables (formerly listvars: checks that a scalar list [ID!]!, an input list
+			// [FilterInput!]! and a nested list [[String!]] are encoded with their structure kept and accepted
+			// by a real server)
 			{
 				matrixRow := []string{"x", "y"}
 				filteredKeys, err := rawClient.Post(ctx, query.FilteredKeysOp, query.FilteredKeysVars{
@@ -401,15 +401,15 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 				if err != nil {
 					t.Errorf("request failed: %v", err)
 				}
-				// resolver は ids をそのまま返す
+				// The resolver returns ids as is
 				if diff := cmp.Diff(&domain.FilteredKeys{FilteredKeys: []string{"1", "2"}}, filteredKeys); diff != "" {
 					t.Errorf("filteredKeys mismatch (-want +got):\n%s", diff)
 				}
 			}
-			// Marshal / Unmarshal round-trip (フラグメントを含むレスポンス型の JSON 永続化)
-			// フラグメントフィールドは json:"-" のため、生成される MarshalJSONTo が
-			// フラグメントの中身を同一オブジェクトへ平坦化して出力しないと、永続化 →
-			// 復元でフラグメント部分がサイレントに欠損する。
+			// Marshal / Unmarshal round-trip (JSON persistence of a response type with fragments)
+			// Fragment fields are json:"-", so unless the generated MarshalJSONTo flattens the fragment contents
+			// into the same object, the fragment parts are silently lost when persisting and
+			// restoring.
 			{
 				data, err := json.Marshal(tt.want.userOperation)
 				if err != nil {
@@ -457,16 +457,16 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 				if err != nil {
 					t.Errorf("request failed: %v", err)
 				}
-				// UserID / UserStatus を省略すると Omittable のゼロ値 = undefined になり、
-				// omitzero で variables から除外される。GraphQL の schema default は変数が省略された
-				// ときだけ適用されるため、resolver が default の "John Doe" を返すことを確認する。
+				// Omitting UserID / UserStatus leaves the Omittable zero value = undefined, which omitzero
+				// excludes from variables. GraphQL schema defaults apply only when a variable is omitted,
+				// so check that the resolver returns the default "John Doe".
 				if userOperation.User.UserFragment2.Name != "John Doe" {
 					t.Errorf("expected user name to be 'John Doe', got '%s'", userOperation.User.UserFragment2.Name)
 				}
 			}
 
-			// @skip / @include を実サーバで評価する。include=true で emailIfIncluded、skip=false で
-			// nameIfNotSkipped がレスポンスに含まれ、ポインタに値が入る(欠落時の nil と区別できる)。
+			// Evaluate @skip / @include on a real server. With include=true, emailIfIncluded, and with skip=false,
+			// nameIfNotSkipped are in the response and their pointers are set (distinguishable from nil when absent).
 			{
 				userOperation, err := rawClient.Post(ctx, query.UserOperationOp, query.UserOperationVars{
 					ArticleID:    "article-1",
@@ -581,9 +581,10 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 	}
 }
 
-// query と client を同じディレクトリ(= 同一 Go パッケージ)へ出力すると、client_gen.go は
-// レスポンス型と Document 定数を自パッケージ名で修飾せずに参照する。修飾すると自パッケージへの
-// self-import になりコンパイルできない(v0 互換の1ディレクトリ構成が壊れる)ための回帰テスト。
+// When query and client are output to the same directory (= the same Go package), client_gen.go refers to
+// the response types and Document constants without qualifying them with its own package name. A regression
+// test, because qualifying them would self-import the package and fail to compile (breaking the v0-compatible
+// single-directory layout).
 func Test_IntegrationTest_SamePackage(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -596,19 +597,20 @@ func Test_IntegrationTest_SamePackage(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 
-	// 修飾なしで生成されることをファイル内容で検証する
+	// Check from the file content that it is generated without qualification
 	compareFiles(t, "./want/client_gen.go.txt", "gen/client_gen.go")
 
-	// コミット済みの gen パッケージを import して参照することで、生成コードが
-	// コンパイル可能であることも担保する
+	// Importing and referring to the committed gen package also ensures that the generated code
+	// compiles
 	if samepackagegen.GetUserOp.Name != "GetUser" {
 		t.Errorf("GetUserOp.Name = %q, want %q", samepackagegen.GetUserOp.Name, "GetUser")
 	}
 }
 
-// オペレーション名が Go の公開名の形でないとき (getUser・GetUserId・get_user_name)、query_gen.go の
-// 型を client_gen.go と同じ Go の名前 (GetUser・GetUserID・GetUserName) で宣言することを検証する。
-// 型を元の名前で宣言すると、client_gen.go の参照先が無くなりコンパイルできない。
+// Checks that when operation names are not in the form of exported Go names (getUser, GetUserId,
+// get_user_name), the types in query_gen.go are declared with the same Go names as in client_gen.go (GetUser,
+// GetUserID, GetUserName). Declaring the types with the original names would leave client_gen.go's references
+// undefined and fail to compile.
 func Test_IntegrationTest_OperationNameNotGoStyle(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -621,8 +623,8 @@ func Test_IntegrationTest_OperationNameNotGoStyle(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 
-	// コミット済みの gen パッケージを import して参照することで、生成コードが
-	// コンパイル可能であることも担保する。Name はサーバーへ送るため元の名前のまま。
+	// Importing and referring to the committed gen package also ensures that the generated code
+	// compiles. Name is sent to the server, so it keeps the original name.
 	got := []string{
 		operationnamegen.GetUserOp.Name,
 		operationnamegen.GetUserIDOp.Name,
@@ -634,11 +636,11 @@ func Test_IntegrationTest_OperationNameNotGoStyle(t *testing.T) {
 	}
 }
 
-// model 出力先パッケージを bind.type.packages にも指定し、手書きコード (gen/helper.go) が
-// 生成型を参照する自己参照レイアウトの回帰テスト。再生成の開始時に model_gen.go が出力先から
-// 退避されるため、autobind は「手書きコードが未定義の型を参照する壊れたパッケージ」をロードする。
-// modelgen が model_gen.go を書いた後に binder (internal/typebind) のキャッシュを evict しないと、codegen の
-// 型解決が生成前の状態を見て unable to find type で失敗する。
+// Regression test for the self-referencing layout where the model output package is also listed in
+// bind.type.packages and handwritten code (gen/helper.go) refers to generated types. model_gen.go is moved out
+// of the output path at the start of regeneration, so autobind loads "a broken package whose handwritten code
+// refers to undefined types". Unless the binder (internal/typebind) cache is evicted after modelgen writes
+// model_gen.go, codegen's type resolution sees the state before generation and fails with unable to find type.
 func Test_IntegrationTest_SelfBind(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -651,16 +653,16 @@ func Test_IntegrationTest_SelfBind(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 
-	// コミット済みの gen パッケージを import して参照することで、生成コードが
-	// コンパイル可能であることも担保する
+	// Importing and referring to the committed gen package also ensures that the generated code
+	// compiles
 	if got := selfbindgen.DefaultCode(); got != selfbindgen.DiscountErrorCodeActive {
 		t.Errorf("DefaultCode() = %q, want %q", got, selfbindgen.DiscountErrorCodeActive)
 	}
 }
 
-// generate.model.onlyUsed: false のとき、クエリで使われていない Input / Enum 型
-// (UnusedFilter / UnusedKind) も含めてスキーマの全 Input / Enum 型が生成されることを
-// 検証する。デフォルト (true) の使用フィルタは modelgen fixture が担保している。
+// Checks that with generate.model.onlyUsed: false, every Input / Enum type in the schema is generated,
+// including Input / Enum types not used by queries (UnusedFilter / UnusedKind). The default (true) usage
+// filter is covered by the modelgen fixture.
 func Test_IntegrationTest_ModelOnlyUsedFalse(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -676,9 +678,9 @@ func Test_IntegrationTest_ModelOnlyUsedFalse(t *testing.T) {
 	compareFiles(t, "./want/model_gen.go.txt", "gen/model_gen.go")
 }
 
-// 複数の設定ファイルを1回の run で順に処理できることを検証する。gqlgen のパッケージ
-// キャッシュ (go list + 型検査の結果) を config 間で共有するため、生成物が単独実行時と
-// 同一であることを want ファイルとの比較で確認する。
+// Checks that several configuration files can be processed in order in one run. gqlgen's package cache
+// (go list + type-checking results) is shared between configs, so the outputs are compared with the want files
+// to confirm they are identical to those of separate runs.
 func Test_IntegrationTest_MultipleConfigs(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -686,7 +688,7 @@ func Test_IntegrationTest_MultipleConfigs(t *testing.T) {
 		}
 	}()
 
-	// run は設定ファイルのディレクトリへ chdir するため、テスト終了時に元へ戻す
+	// run chdirs to the configuration file's directory, so restore it at the end of the test
 	t.Chdir(".")
 
 	basicDir, err := filepath.Abs("testdata/integration/basic")
@@ -709,10 +711,10 @@ func Test_IntegrationTest_MultipleConfigs(t *testing.T) {
 	compareFiles(t, filepath.Join(samePackageDir, "want/client_gen.go.txt"), filepath.Join(samePackageDir, "gen/client_gen.go"))
 }
 
-// 出力ファイルの扱いの回帰テスト。
-//   - 使用フィルタがすべての型を除いたとき、package 句だけの model_gen.go を残さない (gqlgo/gqlgenc#327)
-//   - 生成した内容が前回と同じ出力は書き換えない (更新時刻を保ち、下流のビルドを走り直させない)
-//   - 生成が失敗したとき、前回の出力を消さずに戻す (gqlgo/gqlgenc#322)
+// Regression test for the handling of output files.
+//   - When the usage filter removes every type, no model_gen.go with only a package clause is left (gqlgo/gqlgenc#327)
+//   - Outputs whose generated content is unchanged are not rewritten (keeping the modification time so downstream builds do not rerun)
+//   - When generation fails, the previous outputs are restored instead of deleted (gqlgo/gqlgenc#322)
 func Test_IntegrationTest_KeepOutputs(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -726,15 +728,15 @@ func Test_IntegrationTest_KeepOutputs(t *testing.T) {
 		t.Fatalf("run() error = %v", err)
 	}
 
-	// スキーマの Enum (Unused) をクエリが使っていないので、model_gen.go は出力されない。
-	// 退避ファイル (.gqlgenc.bak) も残らない
+	// The queries do not use the schema's Enum (Unused), so no model_gen.go is output.
+	// No backup files (.gqlgenc.bak) are left either
 	generated := readOutputFiles(t, "gen")
 	if diff := cmp.Diff([]string{"client_gen.go", "query_gen.go"}, slices.Sorted(maps.Keys(generated))); diff != "" {
 		t.Errorf("generated files diff(-want +got): %s", diff)
 	}
 	generatedModTimes := outputModTimes(t, "gen")
 
-	// 同じ入力からもう一度生成しても、内容が同じ出力は書き換えない
+	// Generating again from the same input does not rewrite outputs with the same content
 	if err := run(t.Context()); err != nil {
 		t.Fatalf("second run() error = %v", err)
 	}
@@ -745,8 +747,8 @@ func Test_IntegrationTest_KeepOutputs(t *testing.T) {
 		t.Errorf("mod times after second run diff(-want +got): %s", diff)
 	}
 
-	// broken.gqlgenc.yml のクエリはスキーマに無いフィールドを選択するので、生成が失敗する。
-	// 失敗しても前回の出力は消えず、内容も更新時刻も変わらない
+	// The query of broken.gqlgenc.yml selects a field not in the schema, so generation fails.
+	// Even on failure the previous outputs are not deleted, and neither their content nor modification times change
 	if err := run(t.Context(), "broken.gqlgenc.yml"); err == nil {
 		t.Fatal("run() with a query selecting an unknown field should return an error, got nil")
 	}
@@ -758,8 +760,8 @@ func Test_IntegrationTest_KeepOutputs(t *testing.T) {
 	}
 }
 
-// インラインフラグメントと選択の統合の回帰テスト。生成コードを want と比べ、生成された型へ
-// レスポンスをデコードして、__typename に応じた枝に値が入ることを確かめる。
+// Regression test for inline fragments and selection merging. It compares the generated code with want, decodes
+// responses into the generated types, and checks that the branch matching __typename is filled.
 func Test_IntegrationTest_InlineFragments(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -790,9 +792,9 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 		want want
 	}{
 		{
-			// Image は Node と File を実装し、Document は Node・File・Document の 3 つの型条件を満たす。
-			// 型条件の名前 (Node・File) と __typename (Image・Document) は一致しない (gqlgo/gqlgenc#325)
-			name: "interfaceへの型条件は、実装する具体型の__typenameで値が入る",
+			// Image implements Node and File, and Document satisfies the three type conditions Node, File and Document.
+			// The type condition names (Node, File) do not match __typename (Image, Document) (gqlgo/gqlgenc#325)
+			name: "a type condition on an interface is filled by the __typename of an implementing concrete type",
 			args: args{
 				response: `{"files":[{"__typename":"Image","id":"1","filename":"a.png"},{"__typename":"Document","id":"2","filename":"b.pdf","title":"B"}]}`,
 				out:      &inlinefragmentsgen.Files{},
@@ -816,7 +818,7 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			name: "interfaceへの型条件の中の、具体型への型条件にも値が入る",
+			name: "a type condition on a concrete type inside a type condition on an interface is also filled",
 			args: args{
 				response: `{"node":{"__typename":"Image","filename":"a.png","width":640}}`,
 				out:      &inlinefragmentsgen.NodeFile{},
@@ -835,8 +837,8 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// Item は Node を実装するが File を実装しないので、... on File の枝は nil のままになる
-			name: "型条件を満たさない具体型では、枝に値が入らない",
+			// Item implements Node but not File, so the ... on File branch stays nil
+			name: "branches are not filled for a concrete type that does not satisfy the type condition",
 			args: args{
 				response: `{"node":{"__typename":"Item"}}`,
 				out:      &inlinefragmentsgen.NodeFile{},
@@ -850,8 +852,8 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// HttpError は Go の名前 (HTTPError) と綴りが違う。__typename は GraphQL の型名で返る
-			name: "unionのメンバーを、GraphQLの型名の__typenameで判別する",
+			// HttpError is spelled differently from its Go name (HTTPError). __typename is returned as the GraphQL type name
+			name: "tells union members apart by __typename with the GraphQL type name",
 			args: args{
 				response: `{"search":[{"__typename":"HttpError","message":"not found"},{"__typename":"Item","name":"pen"},{"__typename":"Image","width":640}]}`,
 				out:      &inlinefragmentsgen.Search{},
@@ -876,8 +878,8 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// detail { code } と detail { note } の両方のサブフィールドが型に残る (gqlgo/gqlgenc#282)
-			name: "同じフィールドを複数回選択しても、サブフィールドがすべてデコードされる",
+			// The subfields of both detail { code } and detail { note } remain in the type (gqlgo/gqlgenc#282)
+			name: "all subfields are decoded even when the same field is selected several times",
 			args: args{
 				response: `{"payload":{"success":true,"message":"ok","detail":{"code":7,"note":"memo"}}}`,
 				out:      &inlinefragmentsgen.PayloadTwice{},
@@ -896,9 +898,9 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// ... on Item { id } と ... on Item { name parent { id } } は 1 つの枝 Item になる。
-			// 型条件の無い ... { id } は、外側の型 Node への型条件の枝になる
-			name: "同じ型へのインラインフラグメントは1つの枝にまとまり、型条件の無いものは外側の型の枝になる",
+			// ... on Item { id } and ... on Item { name parent { id } } become one branch Item.
+			// ... { id } without a type condition becomes the branch for a type condition on the outer type Node
+			name: "inline fragments on the same type merge into one branch, and ones without a type condition become the outer type's branch",
 			args: args{
 				response: `{"node":{"__typename":"Item","id":"1","name":"pen","parent":{"id":"0"}}}`,
 				out:      &inlinefragmentsgen.NodeRepeated{},
@@ -918,9 +920,10 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// $withDetail が偽のとき、payload は無条件の選択で返るが、条件付きの選択だけにある success と
-			// detail は返らない。success は非 null の Boolean! でも *bool になり、返らなかったことを nil で表す
-			name: "条件付きの選択と条件の無い選択をまとめると、条件付きの選択だけのサブフィールドはnilになる",
+			// When $withDetail is false, payload is returned by the unconditional selection, but success and detail,
+			// which are only in the conditional selection, are not. success is *bool even though it is a non-null
+			// Boolean!, and nil means it was not returned
+			name: "merging conditional and unconditional selections makes subfields only in the conditional selection nil",
 			args: args{
 				response: `{"payload":{"message":"ok"}}`,
 				out:      &inlinefragmentsgen.PayloadConditional{},
@@ -936,9 +939,9 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// $withName が真のとき、条件付きの選択の __typename と name が返り、Item の枝に値が入る。
-			// __typename は条件付きの選択に注入されたものでも string で生成され、switch で判別できる
-			name: "条件付きの選択にだけあるインラインフラグメントは、__typenameで枝に値が入る",
+			// When $withName is true, __typename and name of the conditional selection are returned and the Item branch is filled.
+			// __typename is generated as string even when injected into a conditional selection, so a switch can tell types apart
+			name: "an inline fragment only in a conditional selection fills its branch by __typename",
 			args: args{
 				response: `{"node":{"__typename":"Item","id":"1","name":"pen"}}`,
 				out:      &inlinefragmentsgen.NodeConditionalFragment{},
@@ -954,8 +957,8 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 			},
 		},
 		{
-			// $withName が偽のとき、__typename は返らず空文字列になり、どの枝にも値が入らない
-			name: "条件付きの選択が返らないとき、__typenameは空文字列で枝はnilになる",
+			// When $withName is false, __typename is not returned and is an empty string, and no branch is filled
+			name: "when the conditional selection is not returned, __typename is an empty string and the branches are nil",
 			args: args{
 				response: `{"node":{"id":"1"}}`,
 				out:      &inlinefragmentsgen.NodeConditionalFragment{},
@@ -984,10 +987,10 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 		})
 	}
 
-	// 生成された MarshalJSONTo は、通常フィールド (__typename) とインラインフラグメントの枝
-	// (Document の title・File の filename・Node の id) を1つのオブジェクトにまとめ、メンバーをキーの昇順に
-	// 並べる。json/v2 は既定では map のメンバーを反復の順で出力するため、生成コードが順を決めないと、
-	// 同じ値でも実行のたびに出力が変わる
+	// The generated MarshalJSONTo merges regular fields (__typename) and the inline fragment branches
+	// (title of Document, filename of File, id of Node) into one object and sorts the members by key in ascending
+	// order. By default json/v2 outputs map members in iteration order, so unless the generated code fixes the
+	// order, the output changes between runs even for the same value
 	marshaled, err := json.Marshal(&inlinefragmentsgen.Files{
 		Files: []*inlinefragmentsgen.Files_Files{
 			{
@@ -1005,8 +1008,8 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 		t.Errorf("marshaled response diff(-want +got): %s", diff)
 	}
 
-	// 既定値を持つ変数 ($first: Int! = 5) は、型が non-null でも省略できる。省略すると variables に
-	// 含まれず、サーバーが既定値を使う
+	// A variable with a default value ($first: Int! = 5) can be omitted even though its type is non-null. When
+	// omitted, it is not in variables and the server uses the default value
 	omitted, err := json.Marshal(inlinefragmentsgen.ItemsVars{})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
@@ -1024,7 +1027,7 @@ func Test_IntegrationTest_InlineFragments(t *testing.T) {
 	}
 }
 
-// outputModTimes は dir のファイルの名前と更新時刻を返す。
+// outputModTimes returns the names and modification times of the files in dir.
 func outputModTimes(t *testing.T, dir string) map[string]time.Time {
 	t.Helper()
 
@@ -1104,8 +1107,8 @@ func Test_Subscription(t *testing.T) {
 		want want
 	}{
 		{
-			// サーバーが 1..target を順に push し、complete でストリームが終わる
-			name: "countサブスクリプションが順に値を受け取れる",
+			// The server pushes 1..target in order, and complete ends the stream
+			name: "the count subscription receives values in order",
 			args: args{
 				target: 3,
 			},
@@ -1114,8 +1117,8 @@ func Test_Subscription(t *testing.T) {
 			},
 		},
 		{
-			// target が 1 の場合は 1 件だけ受け取って終わる
-			name: "1件だけのサブスクリプション",
+			// When target is 1, it receives just one value and ends
+			name: "a subscription with only one value",
 			args: args{
 				target: 1,
 			},
@@ -1129,8 +1132,8 @@ func Test_Subscription(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// httptest.NewTestServer のインメモリ network と synctest の擬似クロックで
-			// 実ポート・実時間に依存しない決定論的な subscription テストにする
+			// The in-memory network of httptest.NewTestServer and synctest's fake clock make this a deterministic
+			// subscription test that depends on no real port or real time
 			synctest.Test(t, func(t *testing.T) {
 				es := schema.NewExecutableSchema(schema.Config{Resolvers: &schema.Resolver{}})
 				srv := handler.New(es)
@@ -1140,8 +1143,8 @@ func Test_Subscription(t *testing.T) {
 				})
 
 				httpServer := httptest.NewTestServer(t, srv)
-				// Client() は in-memory サーバを起動して httpServer.URL を設定するため、
-				// URL を読む前に呼ぶ
+				// Client() starts the in-memory server and sets httpServer.URL, so
+				// call it before reading the URL
 				httpClient := httpServer.Client()
 
 				subClient := client.NewSubscriptionClient(httpServer.URL, clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper {

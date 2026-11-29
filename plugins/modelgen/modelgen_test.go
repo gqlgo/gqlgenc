@@ -59,9 +59,9 @@ type UsedObject {
 		want want
 	}{
 		{
-			// クライアントが参照するのは Input と Enum だけなので、使われている Input と Enum
-			// のみを生成し、Object と Interface は生成しない
-			name: "使われているInputとEnumだけ生成しObject・Interfaceは生成しない",
+			// The client refers only to Input and Enum, so only the used Input and Enum types
+			// are generated, and Object and Interface are not
+			name: "generates only the used Input and Enum types, not Object or Interface",
 			args: args{
 				usedTypes: map[string]bool{"UsedInput": true, "UsedEnum": true},
 				build: &modelgen.ModelBuild{
@@ -124,9 +124,9 @@ func TestSchemaForModels(t *testing.T) {
 	}
 
 	type want struct {
-		// types は、写しが持つ型のうち、スキーマに書いた型 (組み込みでない型) の名前
+		// types are the names of the types in the copy that are written in the schema (not built-in)
 		types []string
-		// originalTypes は、写した後の元のスキーマが持つ、スキーマに書いた型の名前
+		// originalTypes are the names of the types written in the schema that the original schema has after copying
 		originalTypes []string
 	}
 
@@ -136,8 +136,8 @@ func TestSchemaForModels(t *testing.T) {
 		want want
 	}{
 		{
-			// Input 型のフィールドが参照できる型 (Input・Enum・scalar) だけを残す
-			name: "Input型・Enum型・scalarだけを残しObject・Interface・Unionを除く",
+			// Keeps only the types an Input field can refer to (Input, Enum, scalar)
+			name: "keeps only Input, Enum and scalar types and removes Object, Interface and Union",
 			args: args{
 				schema: `
 scalar Time
@@ -173,8 +173,8 @@ type Query {
 			},
 		},
 		{
-			// 境界値: 残す型が 1 つも無い
-			name: "Input型・Enum型・scalarが無ければスキーマに書いた型を1つも残さない",
+			// Boundary: no types to keep
+			name: "keeps none of the types written in the schema when there are no Input, Enum or scalar types",
 			args: args{
 				schema: `
 type Query {
@@ -207,7 +207,7 @@ type Query {
 	}
 }
 
-// userDefinedTypeNames は、schema の型のうち、組み込みでない型の名前を名前の順に返す。
+// userDefinedTypeNames returns the names of the non-built-in types in schema, sorted by name.
 func userDefinedTypeNames(schema *ast.Schema) []string {
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(schema.Types)) {

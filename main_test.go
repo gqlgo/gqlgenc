@@ -23,8 +23,8 @@ func TestResolveVersion(t *testing.T) {
 		want want
 	}{
 		{
-			// -ldflags "-X main.version=..." で埋め込んだ値は、ビルド情報より優先する
-			name: "ビルド時に指定したバージョンがあればそれを返す",
+			// A value embedded with -ldflags "-X main.version=..." takes precedence over the build info
+			name: "returns the version given at build time if there is one",
 			args: args{
 				override: "v3.1.0",
 			},
@@ -33,9 +33,9 @@ func TestResolveVersion(t *testing.T) {
 			},
 		},
 		{
-			// テストのバイナリにはモジュールのバージョンが記録されないため (devel) になる。
-			// ソースに書いた古い定数を返さず、空文字も返さないことを確認する
-			name: "指定が無くビルド情報にバージョンが無ければdevelを返す",
+			// Test binaries record no module version, so the result is (devel).
+			// Checks that it neither returns an old constant written in the source nor an empty string
+			name: "returns devel when nothing is given and the build info has no version",
 			args: args{
 				override: "",
 			},

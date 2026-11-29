@@ -26,7 +26,7 @@ func TestBinder_LoadErrors(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "読み込みエラーのあるパッケージが無ければnilを返す",
+			name: "returns nil when no package has load errors",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": {PkgPath: "example.com/shop/domain"},
@@ -37,8 +37,8 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// Load は、見つからなかった import パスに nil を記録する
-			name: "ロードできずnilを記録したパッケージは含めない",
+			// Load records nil for import paths it could not find
+			name: "excludes packages that could not be loaded and were recorded as nil",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/missing": nil,
@@ -49,8 +49,8 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// 束縛を使わない経路 (binder を持たない呼び出し側) からも呼べる
-			name: "binderがnilのときはnilを返す",
+			// It can also be called from paths that do not use binding (callers without a binder)
+			name: "returns nil when the binder is nil",
 			fields: fields{
 				binder: nil,
 			},
@@ -59,9 +59,9 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// 位置の分かるエラーには位置を付け、分からないエラーはメッセージだけを載せる。
-			// エラーの無い product は含めない
-			name: "読み込みエラーのあるパッケージをimportパスの昇順にまとめる",
+			// Errors with a known position get the position, and errors without one show only the message.
+			// product, which has no errors, is not included
+			name: "lists packages with load errors in ascending order of import path",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/order": {
@@ -84,8 +84,8 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 上限と同じ 3 件はすべて載せ、残りの件数は付けない
-			name: "1つのパッケージのエラーが3件のときはすべて載せる",
+			// Boundary: 3 errors, equal to the limit, are all shown, without a count of the rest
+			name: "shows all errors when one package has 3 errors",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/order": {
@@ -103,7 +103,7 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "1つのパッケージのエラーが3件を超えるときは残りを件数で示す",
+			name: "shows the count of the rest when one package has more than 3 errors",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/order": {
@@ -123,8 +123,8 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 上限と同じ 3 個のパッケージはすべて載せ、残りの個数は付けない
-			name: "読み込みエラーのあるパッケージが3個のときはすべて載せる",
+			// Boundary: 3 packages, equal to the limit, are all shown, without a count of the rest
+			name: "shows all packages when 3 packages have load errors",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/product": {
@@ -146,8 +146,8 @@ func TestBinder_LoadErrors(t *testing.T) {
 			},
 		},
 		{
-			// 原因が 1 つでも、ロードしたパッケージのすべてがエラーになることがある
-			name: "読み込みエラーのあるパッケージが3個を超えるときは残りを個数で示す",
+			// Even a single cause can make every loaded package fail
+			name: "shows the count of the rest when more than 3 packages have load errors",
 			fields: fields{
 				binder: &Binder{pkgs: map[string]*packages.Package{
 					"example.com/shop/product": {

@@ -13,12 +13,12 @@ func TestFiles(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	// ** が複数あるグロブにマッチするファイル。2 つ目の ** が bb/deep の複数階層をまたぐ
+	// A file matching a glob with several **. The second ** spans several levels, bb/deep
 	matchPath := filepath.Join(root, "aa", "mid", "bb", "deep", "schema.graphql")
-	// mid 階層を含まないためマッチしないファイル
+	// A file that does not match because it does not contain the mid level
 	noMatchPath := filepath.Join(root, "aa", "other", "schema.graphql")
-	// ** の後ろのパターンの照合に使うファイル。起点の直下 (** が 0 個のディレクトリに一致する) と、
-	// 正規表現の記号になる文字 (+ ( ) を含む名前を置く
+	// Files used to match the pattern after **. They are placed directly under the root (** matching zero
+	// directories), and with names containing regular expression metacharacters (+ ( ))
 	userPath := filepath.Join(root, "users", "user.graphql")
 	userAdminPath := filepath.Join(root, "users", "admin", "user_admin.graphql")
 	superuserPath := filepath.Join(root, "users", "superuser.graphql")
@@ -49,9 +49,9 @@ func TestFiles(t *testing.T) {
 		want want
 	}{
 		{
-			// パス中に ** が複数あっても、最初の ** で walk の起点を切り、残りの **
-			// は 0 個以上のディレクトリとして、複数階層をまたいで一致する
-			name: "**がパス中に複数あっても最初の**で起点を切り残りはパターンとして一致する",
+			// Even with several ** in the path, the first ** marks where the walk starts, and the remaining **
+			// match zero or more directories, across several levels
+			name: "with several ** in the path, the first ** marks the walk root and the rest match as a pattern",
 			args: args{
 				patterns: []string{filepath.Join(root, "**", "mid", "**", "schema.graphql")},
 			},
@@ -60,8 +60,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// 複数パターンが同じファイルにマッチしても、重複は1つに排除される
-			name: "複数パターンの結果を重複排除する",
+			// Even if several patterns match the same file, duplicates are reduced to one
+			name: "removes duplicates from the results of several patterns",
 			args: args{
 				patterns: []string{
 					filepath.Join(root, "**", "schema.graphql"),
@@ -73,8 +73,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// ** を含まないパターンは filepath.Glob で展開される
-			name: "**を含まないパターンはGlobで展開する",
+			// A pattern without ** is expanded with filepath.Glob
+			name: "expands a pattern without ** with Glob",
 			args: args{
 				patterns: []string{filepath.Join(root, "aa", "other", "*.graphql")},
 			},
@@ -83,8 +83,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// どのファイルにもマッチしない場合は空を返す
-			name: "マッチするファイルがない場合は空を返す",
+			// Returns empty when no file matches
+			name: "returns empty when no file matches",
 			args: args{
 				patterns: []string{filepath.Join(root, "**", "nonexistent.graphql")},
 			},
@@ -93,9 +93,9 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// ** の後ろの * は要素の中の 0 文字以上に一致する。user*.graphql は user.graphql にも
-			// 一致し、要素の先頭が user でない superuser.graphql には一致しない
-			name: "**の後ろの*は0文字にも一致し要素の途中からは一致しない",
+			// * after ** matches zero or more characters within an element. user*.graphql also matches
+			// user.graphql, and does not match superuser.graphql, whose element does not start with user
+			name: "* after ** also matches zero characters and does not match from the middle of an element",
 			args: args{
 				patterns: []string{filepath.Join(root, "users", "**", "user*.graphql")},
 			},
@@ -104,8 +104,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// ** の後ろのファイル名は要素全体で照合し、superuser.graphql には一致しない
-			name: "**の後ろのファイル名は要素全体で照合する",
+			// A file name after ** is matched against the whole element, so it does not match superuser.graphql
+			name: "matches a file name after ** against the whole element",
 			args: args{
 				patterns: []string{filepath.Join(root, "users", "**", "user.graphql")},
 			},
@@ -114,8 +114,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// 正規表現の記号になる + ( ) を含むファイル名にも、そのまま一致する
-			name: "**の後ろのファイル名の+と括弧はその文字に一致する",
+			// File names containing + ( ), which are regular expression metacharacters, are matched literally
+			name: "+ and parentheses in a file name after ** match those characters",
 			args: args{
 				patterns: []string{
 					filepath.Join(root, "routes", "**", "(group).graphql"),
@@ -127,8 +127,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// ** の後ろの ? は 1 文字に一致する
-			name: "**の後ろの?は1文字に一致する",
+			// ? after ** matches one character
+			name: "? after ** matches one character",
 			args: args{
 				patterns: []string{filepath.Join(root, "routes", "**", "?.graphql")},
 			},
@@ -137,8 +137,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// ** の後ろの不正なパターン (閉じていない [) はエラーにする
-			name: "**の後ろの不正なパターンはエラー",
+			// An invalid pattern after ** (an unclosed [) is an error
+			name: "an invalid pattern after ** is an error",
 			args: args{
 				patterns: []string{filepath.Join(root, "**", "[.graphql")},
 			},
@@ -147,8 +147,8 @@ func TestFiles(t *testing.T) {
 			},
 		},
 		{
-			// 存在しないディレクトリを起点に walk するとエラーになる
-			name: "存在しないディレクトリを起点にするとエラー",
+			// Walking from a nonexistent directory is an error
+			name: "an error when the root directory does not exist",
 			args: args{
 				patterns: []string{filepath.Join("not_walkable", "**", "schema.graphql")},
 			},

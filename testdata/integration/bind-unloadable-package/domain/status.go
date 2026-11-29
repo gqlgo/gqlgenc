@@ -1,7 +1,7 @@
 //go:build gqlgenc_never_built
 
-// このファイルは、どのビルドにも含めない。束縛先のパッケージが「ビルド制約ですべてのファイルが
-// 外れる」読み込みエラーになる状況を、コンパイルできないコードを置かずに再現するためである。
+// This file is included in no build. It reproduces the load error where the bound package has "every file
+// excluded by build constraints", without placing code that does not compile.
 
 package domain
 

@@ -15,10 +15,10 @@ import (
 
 // Flags for measurement. They mean the same as the go test flags of the same names and do not change the generated output.
 var (
-	timingOption     = flag.Bool("timing", false, "段階ごとの所要時間を標準エラーへ書く")
-	cpuProfileOption = flag.String("cpuprofile", "", "CPU プロファイルを `file` へ書く (go tool pprof で読む)")
-	memProfileOption = flag.String("memprofile", "", "メモリの割り当てのプロファイルを `file` へ書く (go tool pprof で読む)")
-	traceOption      = flag.String("trace", "", "実行トレースを `file` へ書く (go tool trace で読む。段階は User-defined regions に出る)")
+	timingOption     = flag.Bool("timing", false, "write the time taken by each stage to standard error")
+	cpuProfileOption = flag.String("cpuprofile", "", "write a CPU profile to `file` (read it with go tool pprof)")
+	memProfileOption = flag.String("memprofile", "", "write a memory allocation profile to `file` (read it with go tool pprof)")
+	traceOption      = flag.String("trace", "", "write an execution trace to `file` (read it with go tool trace; stages appear under User-defined regions)")
 )
 
 // profiling starts the measurements requested by the flags and returns a function to call when finishing.

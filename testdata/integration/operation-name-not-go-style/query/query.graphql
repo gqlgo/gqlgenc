@@ -1,4 +1,4 @@
-# 先頭が小文字のオペレーション名
+# An operation name starting with a lowercase letter
 query getUser($id: ID!) {
   user(id: $id) {
     id
@@ -6,7 +6,7 @@ query getUser($id: ID!) {
   }
 }
 
-# Go の名前では略語が大文字になるオペレーション名 (GetUserId → GetUserID)
+# An operation name whose initialism becomes uppercase in Go (GetUserId → GetUserID)
 query GetUserId($id: ID!) {
   user(id: $id) {
     id
@@ -16,7 +16,7 @@ query GetUserId($id: ID!) {
   }
 }
 
-# アンダースコアを含むオペレーション名
+# An operation name containing an underscore
 query get_user_name($id: ID!) {
   user(id: $id) {
     name

@@ -14,11 +14,11 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/typebind"
 )
 
-// unloadablePackage は、ビルド制約ですべてのファイルが外れるため読み込みエラーになる束縛先。
+// unloadablePackage is a bound package that fails to load because every file is excluded by build constraints.
 const unloadablePackage = "github.com/Yamashou/gqlgenc/v3/testdata/integration/bind-unloadable-package/domain"
 
-// maskTestDirs は、err のメッセージにある出力先の一時ディレクトリを <dir> に、リポジトリの
-// ルートを <repo> に置き換えたエラーを返す。実行する環境で変わるパスを期待値から外すために使う。
+// maskTestDirs returns an error with the output's temporary directory in err's message replaced by <dir> and
+// the repository root replaced by <repo>. It is used to keep paths that vary by environment out of expected values.
 func maskTestDirs(t *testing.T, err error, dir string) error {
 	t.Helper()
 
@@ -38,13 +38,13 @@ func TestValidateOutputs(t *testing.T) {
 	t.Parallel()
 
 	type args struct {
-		// files は、生成が終わった時点で出力先のディレクトリにあるファイル
+		// files are the files in the output directory when generation has finished
 		files map[string]string
-		// model・query・client は、設定で定義した出力のファイル名。空なら定義しない
+		// model, query and client are the file names of the outputs defined in the configuration. If empty, the output is not defined
 		model  string
 		query  string
 		client string
-		// bindPackages は、束縛先としてロードするパッケージの import パス
+		// bindPackages are the import paths of the packages loaded as bound packages
 		bindPackages []string
 	}
 
@@ -58,7 +58,7 @@ func TestValidateOutputs(t *testing.T) {
 		want want
 	}{
 		{
-			name: "すべての出力がGoとして読めればnilを返す",
+			name: "returns nil when every output can be read as Go",
 			args: args{
 				files: map[string]string{
 					"model_gen.go":  "package domain\n\ntype Order struct{}\n",
@@ -74,8 +74,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 出力を 1 つも定義していない
-			name: "定義していない出力は調べない",
+			// Boundary: no outputs are defined
+			name: "does not check outputs that are not defined",
 			args: args{
 				files: map[string]string{
 					"model_gen.go": "package domain\n\ntype OrderFilter struct {\n\tCreatedAfter *invalid type\n}\n",
@@ -86,8 +86,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 使用フィルタがすべての型を除いた model ファイルは、生成の後に消してある
-			name: "出力先にファイルが無い出力は調べない",
+			// A model file from which the usage filter removed every type has been deleted after generation
+			name: "does not check outputs whose file does not exist",
 			args: args{
 				files: map[string]string{
 					"query_gen.go":  "package domain\n",
@@ -102,8 +102,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 束縛した型を解決できないと、gqlgen は型の位置に invalid type と書いたコードを出力する
-			name: "読めないmodelは最初の構文エラーの位置とその行を返す",
+			// When a bound type cannot be resolved, gqlgen outputs code with invalid type written where the type goes
+			name: "returns the position and line of the first syntax error for an unreadable model",
 			args: args{
 				files: map[string]string{
 					"model_gen.go": "package domain\n\ntype OrderFilter struct {\n\tCreatedAfter graphql.Omittable[*invalid type] `json:\"createdAfter\"`\n}\n",
@@ -117,7 +117,7 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			name: "modelとqueryが読めてclientが読めないときはclientのエラーを返す",
+			name: "returns the client's error when model and query can be read but client cannot",
 			args: args{
 				files: map[string]string{
 					"model_gen.go":  "package domain\n",
@@ -133,8 +133,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 長さ 0 のファイル。エラーの位置の行が空なので、行は添えない
-			name: "空のファイルは行を添えずにエラーを返す",
+			// Boundary: a zero-length file. The line at the error position is empty, so no line is attached
+			name: "returns an error without a line for an empty file",
 			args: args{
 				files: map[string]string{
 					"query_gen.go": "",
@@ -146,8 +146,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: エラーの位置が、改行で終わらない最後の行にある
-			name: "途中で切れたファイルは最後の行を添えてエラーを返す",
+			// Boundary: the error position is on the last line, which does not end with a newline
+			name: "returns an error with the last line for a truncated file",
 			args: args{
 				files: map[string]string{
 					"query_gen.go": "package domain\n\nfunc GetOrder(",
@@ -159,7 +159,7 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			name: "出力先がディレクトリのときは読み込みのエラーを返す",
+			name: "returns a read error when the output is a directory",
 			args: args{
 				files: map[string]string{
 					"query_gen.go/": "",
@@ -171,8 +171,8 @@ func TestValidateOutputs(t *testing.T) {
 			},
 		},
 		{
-			// 読めないコードが出る原因の手がかりとして、束縛先のパッケージの読み込みエラーを添える
-			name: "束縛先のパッケージに読み込みエラーがあればエラーに添える",
+			// The load errors of the bound packages are attached as a clue to why unreadable code was produced
+			name: "attaches the load errors of bound packages to the error",
 			args: args{
 				files: map[string]string{
 					"query_gen.go": "package domain\n\ntype GetStatus struct {\n\tStatus invalid type `json:\"status\"`\n}\n",
@@ -198,7 +198,7 @@ func TestValidateOutputs(t *testing.T) {
 				t.Fatalf("failed to load bind packages: %v", err)
 			}
 
-			// output は、name を出力先のディレクトリのファイルにした出力の設定を返す。空なら定義しない
+			// output returns the output configuration with name as a file in the output directory. If empty, it is not defined
 			output := func(name string) config.PackageConfig {
 				if name == "" {
 					return config.PackageConfig{}
@@ -238,8 +238,8 @@ func TestPackageErrorMessages(t *testing.T) {
 		want want
 	}{
 		{
-			// 境界値: エラーが無い
-			name: "エラーが無ければ空を返す",
+			// Boundary: no errors
+			name: "returns empty when there are no errors",
 			args: args{
 				pkgErrs: nil,
 			},
@@ -248,8 +248,8 @@ func TestPackageErrorMessages(t *testing.T) {
 			},
 		},
 		{
-			// gqlgen は map の反復順でエラーを返すため、順を固定する
-			name: "メッセージの昇順に並べて重複を除く",
+			// gqlgen returns errors in map iteration order, so the order is fixed
+			name: "sorts by message in ascending order and removes duplicates",
 			args: args{
 				pkgErrs: []error{
 					errors.New("order.go:12:9: undefined: OrderID"),
@@ -265,8 +265,8 @@ func TestPackageErrorMessages(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 上限と同じ 3 件はすべて返し、残りの件数は付けない
-			name: "3件のときはすべて返す",
+			// Boundary: 3 errors, equal to the limit, are all returned, without a count of the rest
+			name: "returns all of them when there are 3",
 			args: args{
 				pkgErrs: []error{
 					errors.New("order.go:12:9: undefined: OrderStatus"),
@@ -283,7 +283,7 @@ func TestPackageErrorMessages(t *testing.T) {
 			},
 		},
 		{
-			name: "3件を超えるときは先頭の3件と残りの件数を返す",
+			name: "returns the first 3 and the count of the rest when there are more than 3",
 			args: args{
 				pkgErrs: []error{
 					errors.New("order.go:14:9: undefined: CanceledAt"),

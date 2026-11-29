@@ -1,5 +1,5 @@
-# interface への型条件は、その interface を実装する具体型の __typename で値が入る。
-# 1 つの具体型が複数の型条件を満たすときは、該当するインラインフラグメントすべてに値が入る。
+# A type condition on an interface is filled for the __typename of each concrete type implementing that interface.
+# When one concrete type satisfies several type conditions, all matching inline fragments are filled.
 query Files {
   files {
     ... on Node {
@@ -14,7 +14,7 @@ query Files {
   }
 }
 
-# interface への型条件の中の、具体型への型条件。
+# A type condition on a concrete type inside a type condition on an interface.
 query NodeFile($id: ID!) {
   node(id: $id) {
     ... on File {
@@ -26,7 +26,7 @@ query NodeFile($id: ID!) {
   }
 }
 
-# union のメンバーへの型条件。HttpError は Go の名前 (HTTPError) と綴りが違う。
+# Type conditions on union members. HttpError is spelled differently from its Go name (HTTPError).
 query Search($text: String!) {
   search(text: $text) {
     ... on Image {
@@ -41,7 +41,7 @@ query Search($text: String!) {
   }
 }
 
-# 同じフィールドを複数回選択すると、サブフィールドを合わせた 1 つの型になる。
+# Selecting the same field several times gives one type combining the subfields.
 query PayloadTwice {
   payload {
     success
@@ -56,8 +56,8 @@ query PayloadTwice {
   }
 }
 
-# 条件付きの選択と条件の無い選択をまとめると、条件付きの選択だけにあるサブフィールドは条件付きになる。
-# $withDetail が偽のとき、payload は返るが success と detail は返らない。
+# When conditional and unconditional selections are merged, subfields only in the conditional selection become conditional.
+# When $withDetail is false, payload is returned but success and detail are not.
 query PayloadConditional($withDetail: Boolean!) {
   payload @include(if: $withDetail) {
     success
@@ -70,8 +70,8 @@ query PayloadConditional($withDetail: Boolean!) {
   }
 }
 
-# 同じ型へのインラインフラグメントは 1 つの型にまとまる。型条件の無いインラインフラグメントは、
-# 外側の型 (Node) への条件として扱う。
+# Inline fragments on the same type are merged into one type. An inline fragment without a type condition is
+# treated as a condition on the enclosing type (Node).
 query NodeRepeated($id: ID!) {
   node(id: $id) {
     ... on Item {
@@ -89,15 +89,15 @@ query NodeRepeated($id: ID!) {
   }
 }
 
-# 既定値を持つ変数は、型が non-null でも省略できる (省略するとサーバーが既定値を使う)。
+# A variable with a default value can be omitted even if its type is non-null (the server then uses the default).
 query Items($first: Int! = 5, $after: ID = "a") {
   items(first: $first, after: $after) {
     id
   }
 }
 
-# 条件付きの選択にだけインラインフラグメントがあると、gqlparser がその選択に注入した __typename にも
-# 条件が付く。__typename は条件付きでも string で生成し、型条件の枝を switch で判別できる。
+# When only a conditional selection has inline fragments, the __typename that gqlparser injects into that selection
+# is conditional too. __typename is generated as string even when conditional, so the type condition branches can be told apart with a switch.
 query NodeConditionalFragment($id: ID!, $withName: Boolean!) {
   node(id: $id) {
     id

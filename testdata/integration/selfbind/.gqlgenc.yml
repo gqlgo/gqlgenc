@@ -1,8 +1,8 @@
-# model 出力先パッケージを bind.type.packages にも指定し、同パッケージの手書きコード
-# (gen/helper.go) が生成型を参照する自己参照レイアウトの fixture。
-# 再生成時は model_gen.go が削除された壊れた状態で autobind のロードが走るため、
-# modelgen 後に TypeBinder のキャッシュを evict しないと codegen の型解決が
-# 「unable to find type」で失敗する (その回帰テスト)。
+# A fixture with a self-referencing layout: the model output package is also listed in bind.type.packages, and
+# handwritten code in the same package (gen/helper.go) refers to generated types.
+# On regeneration, autobind loads the package in a broken state with model_gen.go deleted, so
+# unless the TypeBinder cache is evicted after modelgen, type resolution in codegen
+# fails with "unable to find type" (a regression test for that).
 schema:
   files:
     - ./schema/*.graphql

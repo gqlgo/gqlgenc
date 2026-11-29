@@ -46,7 +46,7 @@ func (s fakeGraphQLWSServer) handler(t *testing.T) http.HandlerFunc {
 			return
 		}
 
-		// connection_ack の前に ping を送り、クライアントが pong で応答することを確認する。
+		// Send a ping before connection_ack, and check that the client answers with pong.
 		if s.pingBeforeAck {
 			if err := writeWSMessage(ctx, conn, wsMessage{Type: wsPing}); err != nil {
 				t.Errorf("write ping: %v", err)
@@ -83,7 +83,7 @@ func (s fakeGraphQLWSServer) handler(t *testing.T) http.HandlerFunc {
 			return
 		}
 
-		// complete を送らずに WebSocket を正常クローズ(1000)するサーバーを模倣する。
+		// Imitate a server that closes the WebSocket normally (1000) without sending complete.
 		if s.closeWithoutComplete {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
@@ -119,8 +119,8 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 		want   want
 	}{
 		{
-			// next を順に受け取り complete で終了する
-			name: "nextを順に受け取りcompleteで終了する",
+			// Receives next messages in order and finishes on complete
+			name: "receives next messages in order and finishes on complete",
 			fields: fields{
 				server: fakeGraphQLWSServer{
 					nextPayloads: []string{
@@ -134,8 +134,8 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 			},
 		},
 		{
-			// error メッセージを受け取るとエラーになる
-			name: "errorメッセージでエラーになる",
+			// Receiving an error message results in an error
+			name: "an error message results in an error",
 			fields: fields{
 				server: fakeGraphQLWSServer{
 					nextPayloads: []string{`{"data":{"value":1}}`},
@@ -148,8 +148,8 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 			},
 		},
 		{
-			// complete を送らずに正常クローズ(1000)された場合は完了として扱う
-			name: "completeなしの正常クローズで完了として扱う",
+			// A normal close (1000) without complete is treated as completion
+			name: "a normal close without complete is treated as completion",
 			fields: fields{
 				server: fakeGraphQLWSServer{
 					nextPayloads: []string{
@@ -164,8 +164,8 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 			},
 		},
 		{
-			// handshake 中に ack より前に ping が来ても pong で応答して継続する
-			name: "handshake中のpingに応答して継続する",
+			// Even if a ping arrives before ack during the handshake, it answers with pong and continues
+			name: "answers a ping during the handshake and continues",
 			fields: fields{
 				server: fakeGraphQLWSServer{
 					nextPayloads:  []string{`{"data":{"value":1}}`},
@@ -184,7 +184,7 @@ func TestSubscriptionClient_Subscribe(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				httpServer := httptest.NewTestServer(t, tt.fields.server.handler(t))
-				// Client() は in-memory サーバを起動して httpServer.URL を設定するため、URL を読む前に呼ぶ
+				// Client() starts the in-memory server and sets httpServer.URL, so call it before reading the URL
 				httpClient := httpServer.Client()
 
 				c := NewSubscriptionClient(httpServer.URL, clientopt.WithRoundTripper(func(http.RoundTripper) http.RoundTripper { return httpClient.Transport }))

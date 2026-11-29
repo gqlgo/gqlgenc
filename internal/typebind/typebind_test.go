@@ -16,7 +16,7 @@ import (
 func TestBinder_FindType(t *testing.T) {
 	t.Parallel()
 
-	// domainPackage は、型 Status だけを持つ束縛先パッケージの型情報を作る
+	// domainPackage builds the type information of a bound package that has only the type Status
 	domainPackage := func() *types.Package {
 		pkg := types.NewPackage("example.com/shop/domain", "domain")
 		status := types.NewTypeName(token.NoPos, pkg, "Status", nil)
@@ -47,7 +47,7 @@ func TestBinder_FindType(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "パッケージスコープの型を返す",
+			name: "returns a type in the package scope",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": {PkgPath: "example.com/shop/domain", Types: domainPackage()},
@@ -62,7 +62,7 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			name: "パッケージに無い型はエラーを返す",
+			name: "returns an error for a type not in the package",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": {PkgPath: "example.com/shop/domain", Types: domainPackage()},
@@ -77,9 +77,9 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			// 読み込みエラーのあるパッケージは、型を 1 つも持たない空のパッケージとしてロードされる。
-			// 型が無い原因が分かるよう、読み込みのエラーを添える
-			name: "読み込みエラーのあるパッケージの型が見つからないときは読み込みエラーを添える",
+			// A package with load errors is loaded as an empty package with no types.
+			// The load errors are attached so that the reason for the missing type is clear
+			name: "attaches the load errors when a type is not found in a package with load errors",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": {
@@ -100,8 +100,8 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			// 型情報を持たずにロードされたパッケージにも、読み込みのエラーを添える
-			name: "型情報の無いパッケージに読み込みエラーがあるときは読み込みエラーを添える",
+			// The load errors are also attached for a package loaded without type information
+			name: "attaches the load errors when a package without type information has load errors",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/order": {
@@ -121,8 +121,8 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			// Load は、見つからなかった import パスに nil を記録する。添える読み込みエラーは無い
-			name: "ロードできずnilを記録したパッケージはロードできないエラーを返す",
+			// Load records nil for import paths it could not find. There are no load errors to attach
+			name: "returns a cannot-load error for a package that could not be loaded and was recorded as nil",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/missing": nil,
@@ -137,8 +137,8 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: import パスが空の束縛は、組み込みの map / any だけを解決する
-			name: "importパスが空のanyは組み込みのanyを返す",
+			// Boundary: a binding with an empty import path resolves only the built-in map / any
+			name: "returns the built-in any for any with an empty import path",
 			fields: fields{
 				pkgs: map[string]*packages.Package{},
 			},
@@ -151,7 +151,7 @@ func TestBinder_FindType(t *testing.T) {
 			},
 		},
 		{
-			name: "importパスが空で組み込みでない型はエラーを返す",
+			name: "returns an error for a non-built-in type with an empty import path",
 			fields: fields{
 				pkgs: map[string]*packages.Package{},
 			},
@@ -187,7 +187,7 @@ func TestBinder_FindType(t *testing.T) {
 	}
 }
 
-// newTestPackage は、名前 typeNames の型 (どれも string を基底にする) を持つ束縛先パッケージを作る。
+// newTestPackage builds a bound package with types named typeNames (each with string as the underlying type).
 func newTestPackage(t *testing.T, pkgPath, pkgName string, typeNames ...string) *packages.Package {
 	t.Helper()
 
@@ -225,7 +225,7 @@ func TestBinder_AutobindType(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "スキーマの型と同じ名前の型を返す",
+			name: "returns the type with the same name as the schema type",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -240,8 +240,8 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			// スキーマの型の名前そのものが無ければ、Go の名前へ直した名前で探す
-			name: "Goの名前へ直した名前の型を返す",
+			// If there is no type with the schema type's exact name, it looks for the name converted to a Go name
+			name: "returns the type with the name converted to a Go name",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "OrderID"),
@@ -256,7 +256,7 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			name: "複数のパッケージにあるときは先に書いたパッケージの型を返す",
+			name: "returns the type in the package listed first when several packages have it",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -272,7 +272,7 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			name: "どのパッケージにも無ければ空文字を返す",
+			name: "returns an empty string when no package has it",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -287,8 +287,8 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: autobind パッケージの指定が無い
-			name: "パッケージの指定が無ければ空文字を返す",
+			// Boundary: no autobind packages are given
+			name: "returns an empty string when no packages are given",
 			fields: fields{
 				pkgs: map[string]*packages.Package{},
 			},
@@ -301,8 +301,8 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			// 読み込みに失敗したパッケージ (nil を覚えている) は、型を探せない
-			name: "パッケージを読み込めていなければエラー",
+			// Types cannot be looked up in a package that failed to load (recorded as nil)
+			name: "an error when the package could not be loaded",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": nil,
@@ -317,8 +317,8 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
-			// 存在しない import パスは、どのモジュールにも属さない空のパッケージとしてロードされる
-			name: "どのモジュールにも属さないパッケージはエラー",
+			// A nonexistent import path is loaded as an empty package belonging to no module
+			name: "a package belonging to no module is an error",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/missing": {
@@ -380,7 +380,7 @@ func TestBinder_QualifyShortBinding(t *testing.T) {
 		want   want
 	}{
 		{
-			name: "パッケージ名と型名の短縮形をimportパスを含む形にする",
+			name: "expands the package.Type short form to the form with the import path",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -396,7 +396,7 @@ func TestBinder_QualifyShortBinding(t *testing.T) {
 			},
 		},
 		{
-			name: "importパスを含む束縛は短縮形ではない",
+			name: "a binding with an import path is not a short form",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -412,8 +412,8 @@ func TestBinder_QualifyShortBinding(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: any のようなパッケージを持たない束縛
-			name: "パッケージ名の無い束縛は短縮形ではない",
+			// Boundary: a binding without a package, such as any
+			name: "a binding without a package name is not a short form",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -429,7 +429,7 @@ func TestBinder_QualifyShortBinding(t *testing.T) {
 			},
 		},
 		{
-			name: "同じ名前のパッケージがautobindパッケージに無ければfalse",
+			name: "false when no autobind package has that name",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),
@@ -445,7 +445,7 @@ func TestBinder_QualifyShortBinding(t *testing.T) {
 			},
 		},
 		{
-			name: "パッケージに型が無ければfalse",
+			name: "false when the package does not have the type",
 			fields: fields{
 				pkgs: map[string]*packages.Package{
 					"example.com/shop/domain": newTestPackage(t, "example.com/shop/domain", "domain", "Status"),

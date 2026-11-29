@@ -1,6 +1,6 @@
-# query と client を同じディレクトリ(= 同一 Go パッケージ)へ出力する構成。
-# client_gen.go がレスポンス型・Document 定数を自パッケージ名で修飾しない
-# (修飾すると self-import になりコンパイルできない)ことを検証する fixture。
+# A setup that writes query and client into the same directory (= the same Go package).
+# A fixture checking that client_gen.go does not qualify response types and Document constants with its own package name
+# (qualifying them would be a self-import and would not compile).
 schema:
   files:
     - ./schema/*.graphql

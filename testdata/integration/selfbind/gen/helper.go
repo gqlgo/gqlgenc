@@ -1,5 +1,5 @@
-// 手書きコードが生成型 (model_gen.go の enum) を参照する。model_gen.go が削除された
-// 再生成の初期状態ではこのファイルだけが残り、パッケージが型エラーを持つ状態になる。
+// Handwritten code that refers to a generated type (the enum in model_gen.go). In the initial state of a
+// regeneration, where model_gen.go has been deleted, only this file remains and the package has type errors.
 package gen
 
 func DefaultCode() DiscountErrorCode { return DiscountErrorCodeActive }

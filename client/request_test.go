@@ -81,7 +81,7 @@ func TestNewPostRequest(t *testing.T) {
 				t.Fatal("Expected non-nil request")
 			}
 
-			// リクエストの検証
+			// Check the request
 			if req.Method != http.MethodPost {
 				t.Errorf("Expected method %s, but got %s", http.MethodPost, req.Method)
 			}
@@ -89,7 +89,7 @@ func TestNewPostRequest(t *testing.T) {
 				t.Errorf("Expected URL %s, but got %s", tt.endpoint, req.URL.String())
 			}
 
-			// ヘッダーの検証
+			// Check the headers
 			if contentType := req.Header.Get("Content-Type"); contentType != "application/json;charset=utf-8" {
 				t.Errorf("Expected Content-Type %s, but got %s", "application/json;charset=utf-8", contentType)
 			}
@@ -101,7 +101,7 @@ func TestNewPostRequest(t *testing.T) {
 				t.Errorf("Accept header should contain application/json;charset=utf-8")
 			}
 
-			// リクエストボディの検証
+			// Check the request body
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
 				t.Fatalf("Failed to read request body: %v", err)
@@ -125,7 +125,7 @@ func TestNewPostRequest(t *testing.T) {
 					t.Errorf("Expected nil variables, but got %v", requestBody.Variables)
 				}
 			} else {
-				// 変数の検証 (期待値との厳密一致)
+				// Check the variables (exact match with the expected value)
 				actualVariables, ok := requestBody.Variables.(map[string]any)
 				if !ok {
 					t.Fatalf("variables should be a map, but got %T", requestBody.Variables)
@@ -161,8 +161,8 @@ func TestNewGetRequest(t *testing.T) {
 		want want
 	}{
 		{
-			// query と variables(JSON文字列)が URL クエリに載る
-			name: "queryとvariablesがURLに載る",
+			// query and variables (a JSON string) go into the URL query
+			name: "query and variables go into the URL",
 			args: args{
 				operationName: "GetUser",
 				query:         "query GetUser($id: ID!) { user(id: $id) { name } }",
@@ -176,8 +176,8 @@ func TestNewGetRequest(t *testing.T) {
 			},
 		},
 		{
-			// variables が nil の場合は variables パラメータを付けない
-			name: "variablesがnilのときはvariablesパラメータを付けない",
+			// When variables is nil, no variables parameter is added
+			name: "adds no variables parameter when variables is nil",
 			args: args{
 				operationName: "Ping",
 				query:         "query Ping { ping }",
@@ -190,8 +190,8 @@ func TestNewGetRequest(t *testing.T) {
 			},
 		},
 		{
-			// GET リクエストには本文が無く、ファイルを送れないため、Upload を含む variables はエラーにする
-			name: "Uploadを含むvariablesはエラー",
+			// A GET request has no body and cannot send files, so variables containing an Upload are an error
+			name: "variables containing an Upload are an error",
 			args: args{
 				operationName: "GetFile",
 				query:         "query GetFile($file: Upload!) { file(file: $file) }",
@@ -202,8 +202,8 @@ func TestNewGetRequest(t *testing.T) {
 			},
 		},
 		{
-			// graphql.Omittable に包んだ Upload もエラーにする。そのままエンコードすると JSON として URL に載る
-			name: "Omittableに包んだUploadを含むvariablesはエラー",
+			// An Upload wrapped in graphql.Omittable is an error too. Encoded as is, it would go into the URL as JSON
+			name: "variables containing an Upload wrapped in Omittable are an error",
 			args: args{
 				operationName: "GetFile",
 				query:         "query GetFile($file: Upload) { file(file: $file) }",
@@ -216,8 +216,8 @@ func TestNewGetRequest(t *testing.T) {
 			},
 		},
 		{
-			// File が nil の Upload もエラーにする。そのままエンコードすると null として URL に載る
-			name: "FileがnilのUploadを含むvariablesはエラー",
+			// An Upload whose File is nil is an error too. Encoded as is, it would go into the URL as null
+			name: "variables containing an Upload with a nil File are an error",
 			args: args{
 				operationName: "GetFile",
 				query:         "query GetFile($file: Upload!) { file(file: $file) }",
@@ -228,8 +228,8 @@ func TestNewGetRequest(t *testing.T) {
 			},
 		},
 		{
-			// Upload 以外の値を包んだ Omittable は、中の値をエンコードする
-			name: "Omittableに包んだ値はURLに載る",
+			// An Omittable wrapping a value other than an Upload encodes the inner value
+			name: "a value wrapped in Omittable goes into the URL",
 			args: args{
 				operationName: "GetUser",
 				query:         "query GetUser($id: ID) { user(id: $id) { name } }",

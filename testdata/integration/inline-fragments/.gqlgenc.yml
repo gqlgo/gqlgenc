@@ -1,11 +1,11 @@
-# インラインフラグメントと選択の統合の fixture。次を検証する。
-#   - interface / union への型条件 (... on Node) は、条件を満たす具体型の __typename で値が入る
-#   - Go の名前へ変換すると綴りが変わる型 (HttpError → HTTPError) も __typename で判別できる
-#   - 同じフィールド・同じ型へのインラインフラグメントを複数回選択しても、サブフィールドが落ちない
-#   - 条件付きの選択と条件の無い選択をまとめると、条件付きの選択だけにあるサブフィールドは条件付きになる
-#   - 条件付きの選択にだけインラインフラグメントがあっても、__typename は string で生成する
-#   - 型条件の無いインラインフラグメント (... { id }) は、外側の型への条件として扱う
-#   - 既定値を持つ変数は、型が non-null でも省略できる
+# Fixture for inline fragments and merging selections. It checks the following.
+#   - A type condition on an interface / union (... on Node) is filled for the __typename of each concrete type satisfying it
+#   - Types whose spelling changes when converted to a Go name (HttpError → HTTPError) can also be told apart by __typename
+#   - Selecting the same field, or inline fragments on the same type, several times does not drop subfields
+#   - When conditional and unconditional selections are merged, subfields only in the conditional selection become conditional
+#   - Even when only a conditional selection has inline fragments, __typename is generated as string
+#   - An inline fragment without a type condition (... { id }) is treated as a condition on the enclosing type
+#   - A variable with a default value can be omitted even if its type is non-null
 schema:
   files:
     - ./schema/*.graphql

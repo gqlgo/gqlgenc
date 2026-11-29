@@ -11,30 +11,30 @@ import (
 	"github.com/Yamashou/gqlgenc/v3/internal/perf"
 )
 
-// benchFixture は、ベンチマークで生成する合成のスキーマとクエリの大きさ。
+// benchFixture is the size of the synthetic schema and queries generated for the benchmark.
 type benchFixture struct {
-	// objects はオブジェクト型の数。enum は objects/10、input は objects/5、union は objects/3 個作る
+	// objects is the number of object types. objects/10 enums, objects/5 inputs and objects/3 unions are created
 	objects int
-	// queries はクエリのオペレーションの数。mutation は queries/4 個作る
+	// queries is the number of query operations. queries/4 mutations are created
 	queries int
-	// onlyUsed は generate.model.onlyUsed の値
+	// onlyUsed is the value of generate.model.onlyUsed
 	onlyUsed bool
 }
 
-// BenchmarkRun は、gqlgenc コマンド全体 (run) の所要時間を、合成のスキーマとクエリで測る。
+// BenchmarkRun measures the time of the whole gqlgenc command (run) with a synthetic schema and queries.
 //
-// スキーマは Node interface を実装するオブジェクト型・enum・input・union を持ち、クエリは
-// フラグメントスプレッド・インラインフラグメント・入れ子の選択・引数を使う。model・query・client を
-// すべて生成し、2 回目以降の反復は、前回の出力がある状態からの再生成になる (利用者がスキーマや
-// クエリを直して再実行するときと同じ)。
+// The schema has object types implementing a Node interface, enums, inputs and unions, and the queries use
+// fragment spreads, inline fragments, nested selections and arguments. It generates model, query and client,
+// and from the second iteration on it regenerates with the previous outputs present (the same as when a user
+// fixes the schema or queries and runs again).
 //
-// 段階ごとの所要時間 (internal/perf の Region) を "<段階>-ms/op" の指標として出す。プロファイルは
-// go test の -cpuprofile・-memprofile・-trace で取る。
+// It reports the time of each stage (internal/perf Regions) as "<stage>-ms/op" metrics. Take profiles with
+// go test's -cpuprofile, -memprofile and -trace.
 //
 //	go test -run '^$' -bench BenchmarkRun -benchtime 3x .
 //	go test -run '^$' -bench 'BenchmarkRun/large' -benchtime 1x -cpuprofile cpu.out -trace trace.out .
 //
-// run は作業ディレクトリを変えるため、並行に実行しない。
+// run changes the working directory, so it does not run in parallel.
 func BenchmarkRun(b *testing.B) {
 	fixtures := []struct {
 		name    string
@@ -43,13 +43,13 @@ func BenchmarkRun(b *testing.B) {
 		{name: "small", fixture: benchFixture{objects: 100, queries: 20, onlyUsed: true}},
 		{name: "medium", fixture: benchFixture{objects: 1000, queries: 200, onlyUsed: true}},
 		{name: "large", fixture: benchFixture{objects: 3000, queries: 1000, onlyUsed: true}},
-		// スキーマのすべての input と enum の model を生成する
+		// Generates models for every input and enum in the schema
 		{name: "large-all-models", fixture: benchFixture{objects: 3000, queries: 1000, onlyUsed: false}},
 	}
 
 	for _, ff := range fixtures {
 		b.Run(ff.name, func(b *testing.B) {
-			// run が変える作業ディレクトリを、ベンチマークの後に戻す
+			// Restore the working directory changed by run after the benchmark
 			b.Chdir(".")
 
 			configFile := writeBenchFixture(b, ff.name, ff.fixture)
@@ -76,17 +76,17 @@ func BenchmarkRun(b *testing.B) {
 			if err := perf.WriteReport(&report, perf.Records()); err != nil {
 				b.Fatalf("WriteReport() error = %v", err)
 			}
-			b.Logf("最後の反復の段階ごとの所要時間:\n%s", report.String())
+			b.Logf("time of each stage in the last iteration:\n%s", report.String())
 		})
 	}
 }
 
-// writeBenchFixture は、fixture のスキーマ・クエリ・設定を testdata/bench/<name> に書き、設定ファイルの
-// 絶対パスを返す。出力するパッケージを束縛先として読み込むため、ディレクトリはこのモジュールの中に置く
-// (t.TempDir はモジュールの外になる)。
+// writeBenchFixture writes the schema, queries and configuration of fixture to testdata/bench/<name> and
+// returns the absolute path of the configuration file. The output packages are loaded as bound packages, so the
+// directory is placed inside this module (t.TempDir would be outside the module).
 //
-// 生成したコードの大きさや中身を確かめられるよう、ディレクトリはベンチマークの後も残し、次の実行の
-// 始めに作り直す。testdata/bench は .gitignore で git の管理から外してある。
+// So that the size and content of the generated code can be inspected, the directory is kept after the
+// benchmark and recreated at the start of the next run. testdata/bench is excluded from git by .gitignore.
 func writeBenchFixture(b *testing.B, name string, fixture benchFixture) string {
 	b.Helper()
 

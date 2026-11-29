@@ -29,10 +29,10 @@ func TestLoadConfig(t *testing.T) {
 		name       string
 		args       args
 		want       want
-		skipOnGOOS string // このテストをスキップするOS (例: "windows", "!windows")
+		skipOnGOOS string // The OS on which to skip this test (for example "windows", "!windows")
 	}{
 		{
-			name: "設定ファイルが存在しない場合はエラー",
+			name: "an error when the configuration file does not exist",
 			args: args{
 				file: "doesnotexist.yml",
 			},
@@ -41,16 +41,16 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "不正な形式の設定ファイルはエラー",
+			name: "a malformed configuration file is an error",
 			args: args{
 				file: "testdata/cfg/malformedconfig.yml",
 			},
 			want: want{
-				err: errors.New("unable to parse config: [1:1] string was used where mapping is expected\n>  1 | asdf\n       ^\n"), //nolint:revive // 実際のエラーメッセージと一致させるため
+				err: errors.New("unable to parse config: [1:1] string was used where mapping is expected\n>  1 | asdf\n       ^\n"), //nolint:revive // to match the actual error message
 			},
 		},
 		{
-			name: "不明なキーが含まれている場合はエラー",
+			name: "an error when there is an unknown key",
 			args: args{
 				file: "testdata/cfg/unknownkeys.yml",
 			},
@@ -59,7 +59,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "schema.files と schema.endpoint が両方指定されている場合はエラー",
+			name: "an error when both schema.files and schema.endpoint are set",
 			args: args{
 				file: "testdata/cfg/schema_endpoint.yml",
 			},
@@ -68,7 +68,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "schema も endpoint も指定されていない場合はエラー",
+			name: "an error when neither schema nor endpoint is set",
 			args: args{
 				file: "testdata/cfg/no_source.yml",
 			},
@@ -77,7 +77,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "generate.query.file も generate.model.file も未定義の場合はエラー",
+			name: "an error when neither generate.query.file nor generate.model.file is defined",
 			args: args{
 				file: "testdata/cfg/no_generator.yml",
 			},
@@ -86,7 +86,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "generate.client.file を指定して generate.query.file が無い場合はエラー",
+			name: "an error when generate.client.file is set without generate.query.file",
 			args: args{
 				file: "testdata/cfg/client_without_query.yml",
 			},
@@ -95,15 +95,15 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// model はサーバー側 (gqlgen) で生成済みのモデルを autobind で使う場合に省略できる
-			name: "generate.model.file を省略しても generate.query.file があれば読み込める",
+			// model can be omitted when autobind uses models already generated on the server side (gqlgen)
+			name: "loads without generate.model.file when generate.query.file is set",
 			args: args{
 				file: "testdata/cfg/skip_model.yml",
 			},
 			want: want{},
 		},
 		{
-			name: "generate.query.getters を指定した設定を正しく読み込めることを確認する",
+			name: "loads a configuration with generate.query.getters correctly",
 			args: args{
 				file: "testdata/cfg/generate_getters.yml",
 			},
@@ -123,9 +123,9 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// デフォルトは true (クエリで使われる Input / Enum のみ生成)。false を指定すると
-			// スキーマの全 Input / Enum 型を生成する
-			name: "generate.model.onlyUsed に false を指定した設定を正しく読み込めることを確認する",
+			// The default is true (only the Input / Enum types used by queries are generated). With false,
+			// every Input / Enum type in the schema is generated
+			name: "loads a configuration with generate.model.onlyUsed set to false correctly",
 			args: args{
 				file: "testdata/cfg/model_only_used_false.yml",
 			},
@@ -144,7 +144,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "schema.federation.version を指定した設定を正しく読み込めることを確認する",
+			name: "loads a configuration with schema.federation.version correctly",
 			args: args{
 				file: "testdata/cfg/federation.yml",
 			},
@@ -163,8 +163,8 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// endpoint を指定した設定は、スキーマのファイルを持たない
-			name: "schema.endpoint を指定した設定を正しく読み込めることを確認する",
+			// A configuration with endpoint has no schema files
+			name: "loads a configuration with schema.endpoint correctly",
 			args: args{
 				file: "testdata/cfg/endpoint_only.yml",
 			},
@@ -180,8 +180,8 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: グロブは書いてあるが、一致するファイルが 1 つも無い
-			name: "schema.files がどのファイルにも一致しない場合はエラー",
+			// Boundary: a glob is written, but no file matches it
+			name: "an error when schema.files matches no file",
 			args: args{
 				file: "testdata/cfg/schema_no_match.yml",
 			},
@@ -190,7 +190,7 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "bind.type を指定した設定を正しく読み込めることを確認する",
+			name: "loads a configuration with bind.type correctly",
 			args: args{
 				file: "testdata/cfg/bind_named.yml",
 			},
@@ -212,8 +212,8 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// 境界値: 束縛する型の名前だけを書き、束縛先を書いていない
-			name: "bind.type.named の model が無い場合はエラー",
+			// Boundary: only the name of the type to bind is written, without the target
+			name: "an error when bind.type.named has no model",
 			args: args{
 				file: "testdata/cfg/bind_named_without_model.yml",
 			},
@@ -222,17 +222,17 @@ func TestLoadConfig(t *testing.T) {
 			},
 		},
 		{
-			// bind.type.named に書けるのは model だけ。gqlgen の設定のキー (forceGenerate など) は受け付けない
-			name: "bind.type.named に model 以外のキーがある場合はエラー",
+			// Only model can be written in bind.type.named. gqlgen configuration keys (such as forceGenerate) are not accepted
+			name: "an error when bind.type.named has a key other than model",
 			args: args{
 				file: "testdata/cfg/bind_named_unknown_key.yml",
 			},
 			want: want{
-				err: errors.New("unable to parse config: [15:9] unknown field \"forceGenerate\"\n  12 |     named:\n  13 |       Email:\n  14 |         model: github.com/example/myapp/domain.Email\n> 15 |         forceGenerate: true\n               ^\n"), //nolint:revive // 実際のエラーメッセージと一致させる
+				err: errors.New("unable to parse config: [15:9] unknown field \"forceGenerate\"\n  12 |     named:\n  13 |       Email:\n  14 |         model: github.com/example/myapp/domain.Email\n> 15 |         forceGenerate: true\n               ^\n"), //nolint:revive // to match the actual error message
 			},
 		},
 		{
-			name: "globパターンでスキーマファイルを読み込めることを確認する（Windows）",
+			name: "loads schema files with a glob pattern (Windows)",
 			args: args{
 				file: "testdata/cfg/glob.yml",
 			},
@@ -245,7 +245,7 @@ func TestLoadConfig(t *testing.T) {
 			skipOnGOOS: "!windows",
 		},
 		{
-			name: "globパターンでスキーマファイルを読み込めることを確認する（非Windows）",
+			name: "loads schema files with a glob pattern (non-Windows)",
 			args: args{
 				file: "testdata/cfg/glob.yml",
 			},
@@ -258,17 +258,17 @@ func TestLoadConfig(t *testing.T) {
 			skipOnGOOS: "windows",
 		},
 		{
-			name: "存在しないディレクトリを指定した場合はエラー（Windows）",
+			name: "an error when a nonexistent directory is given (Windows)",
 			args: args{
 				file: "testdata/cfg/unwalkable.yml",
 			},
 			want: want{
-				err: errors.New(`schema files: walk "not_walkable/": CreateFile not_walkable/: The system cannot find the file specified.`), //nolint:revive // 実際のエラーメッセージと一致させるため
+				err: errors.New(`schema files: walk "not_walkable/": CreateFile not_walkable/: The system cannot find the file specified.`), //nolint:revive // to match the actual error message
 			},
 			skipOnGOOS: "!windows",
 		},
 		{
-			name: "存在しないディレクトリを指定した場合はエラー（非Windows）",
+			name: "an error when a nonexistent directory is given (non-Windows)",
 			args: args{
 				file: "testdata/cfg/unwalkable.yml",
 			},
@@ -283,15 +283,15 @@ func TestLoadConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// skipOnGOOSのチェック
+			// Check skipOnGOOS
 			if tt.skipOnGOOS != "" {
 				if tt.skipOnGOOS[0] == '!' {
-					// "!windows" の形式: 指定OS以外でスキップ
+					// The "!windows" form: skip on every OS except the given one
 					if runtime.GOOS != tt.skipOnGOOS[1:] {
 						t.Skipf("Skipping test on %s", runtime.GOOS)
 					}
 				} else {
-					// "windows" の形式: 指定OSでスキップ
+					// The "windows" form: skip on the given OS
 					if runtime.GOOS == tt.skipOnGOOS {
 						t.Skipf("Skipping test on %s", runtime.GOOS)
 					}
@@ -300,13 +300,13 @@ func TestLoadConfig(t *testing.T) {
 
 			got, err := LoadConfig(tt.args.file)
 
-			// エラーチェック (メッセージ一致を含む。裸の error は cmp.Comparer が
-			// トップレベルで効かないため cmputil ヘルパーを真偽値で使う)
+			// Check the error (including the message. cmp.Comparer does not apply to a bare error at the
+			// top level, so the cmputil helper is used as a boolean)
 			if !cmputil.EqualErrorMessage(tt.want.err, err) {
 				t.Errorf("error = %v, want %v", err, tt.want.err)
 			}
 
-			// schemaFilenameのチェック
+			// Check schemaFilename
 			if len(tt.want.schemaFilename) > 0 {
 				if got == nil {
 					t.Error("config = nil, want non-nil")
@@ -317,9 +317,9 @@ func TestLoadConfig(t *testing.T) {
 				}
 			}
 
-			// configの詳細チェック
+			// Check the config in detail
 			if tt.want.config != nil {
-				// 出力先のファイル名は、実行する環境の絶対パスになるため比べない
+				// Output file names are absolute paths of the running environment, so they are not compared
 				opts := []cmp.Option{
 					cmpopts.IgnoreFields(PackageConfig{}, "Filename"),
 				}
@@ -349,8 +349,8 @@ func TestHeaderUnmarshalYAML(t *testing.T) {
 		want want
 	}{
 		{
-			// README に記載しているスカラー形式
-			name: "文字列スカラーは単一要素のリストとしてデコードされる",
+			// The scalar form documented in the README
+			name: "a string scalar is decoded as a one-element list",
 			args: args{
 				yamlSource: `Authorization: "Bearer token"`,
 			},
@@ -361,7 +361,7 @@ func TestHeaderUnmarshalYAML(t *testing.T) {
 			},
 		},
 		{
-			name: "文字列リストはそのままデコードされる",
+			name: "a string list is decoded as is",
 			args: args{
 				yamlSource: `Accept: ["application/json", "text/plain"]`,
 			},
@@ -372,7 +372,7 @@ func TestHeaderUnmarshalYAML(t *testing.T) {
 			},
 		},
 		{
-			name: "文字列でも文字列リストでもない値はエラー",
+			name: "a value that is neither a string nor a string list is an error",
 			args: args{
 				yamlSource: `Authorization: 123`,
 			},

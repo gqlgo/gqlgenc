@@ -13,5 +13,5 @@ generate:
     file: ./gen/query_gen.go
   client:
     file: ./query/client_gen.go
-# 束縛先の domain パッケージは、唯一のファイルがビルド制約で外れるため読み込みエラーになる。
-# 束縛先のパッケージを読み込めず、enum Status がどこにも束縛されない状況を再現する。
+# The bound domain package fails to load because its only file is excluded by a build constraint.
+# Reproduces the situation where the bound package cannot be loaded and enum Status is bound nowhere.

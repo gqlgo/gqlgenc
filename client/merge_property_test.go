@@ -10,18 +10,18 @@ import (
 	"pgregory.net/rapid"
 )
 
-// propertyRole は、生成した Enum 型を模した文字列型。
+// propertyRole is a string type imitating a generated Enum type.
 type propertyRole string
 
-// propertyProfile は、生成したオブジェクトの型を模した、入れ子の型。
+// propertyProfile is a nested type imitating a generated object type.
 type propertyProfile struct {
 	Bio   *string           `json:"bio"`
 	Tags  []string          `json:"tags"`
 	Attrs map[string]string `json:"attrs"`
 }
 
-// propertyUser は、生成したレスポンスの型を模した型。ゼロ値を取り得る型・ポインタ・スライス・
-// map・jsontext.Value・自分自身の入れ子を持つ。
+// propertyUser is a type imitating a generated response type. It has types that can be zero values, pointers,
+// slices, maps, jsontext.Value, and nesting of itself.
 type propertyUser struct {
 	Typename string           `json:"__typename"`
 	ID       string           `json:"id"`
@@ -66,14 +66,14 @@ func propertyUserGenerator(depth int) *rapid.Generator[*propertyUser] {
 	})
 }
 
-// TestMergeJSONObject_Property は、MergeJSONObject の GoDoc の次の 2 つを確かめる。
-//   - 「出力はサーバーのレスポンスそのものではなく「復元すると同じ Go 値になる JSON」である」
-//   - 「同じ入力からは毎回同じ JSON になる」
+// TestMergeJSONObject_Property checks the following two statements in the GoDoc of MergeJSONObject.
+//   - "The output is not the server's response itself but JSON that decodes back to the same Go value"
+//   - "The same input always gives the same JSON"
 func TestMergeJSONObject_Property(t *testing.T) {
 	t.Parallel()
 
-	// jsontext.Value は、メンバーの並びと空白を除いて同じ値かで比べる。空の値 (ゼロ値) は JSON として
-	// 読めないため、長さで比べる
+	// jsontext.Value is compared by whether it is the same value ignoring member order and whitespace. An empty
+	// value (the zero value) cannot be read as JSON, so it is compared by length
 	equateJSONValue := cmp.Comparer(func(x, y jsontext.Value) bool {
 		if len(x) == 0 || len(y) == 0 {
 			return len(x) == len(y)
@@ -107,15 +107,15 @@ func TestMergeJSONObject_Property(t *testing.T) {
 
 		data := mergedJSON()
 		if again := mergedJSON(); !bytes.Equal(data, again) {
-			t.Fatalf("同じ入力から違う JSON になった:\n%s\n%s", data, again)
+			t.Fatalf("the same input gave different JSON:\n%s\n%s", data, again)
 		}
 
 		var got propertyUser
 		if err := json.Unmarshal(data, &got); err != nil {
-			t.Fatalf("復元できない: %v\nJSON: %s", err, data)
+			t.Fatalf("cannot decode: %v\nJSON: %s", err, data)
 		}
 		if diff := cmp.Diff(user, &got, equateJSONValue); diff != "" {
-			t.Fatalf("復元した値が元と違う diff(-want +got): %s\nJSON: %s", diff, data)
+			t.Fatalf("the decoded value differs from the original diff(-want +got): %s\nJSON: %s", diff, data)
 		}
 	})
 }
