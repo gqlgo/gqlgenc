@@ -65,7 +65,9 @@ func TestNewPostRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			req, err := newPostRequest(ctx, tt.endpoint, tt.operationName, tt.query, tt.variables)
+			// The operation kind does not change the request, so every case uses Query
+			op := Operation[Query, map[string]any, struct{}]{Name: tt.operationName, Document: tt.query}
+			req, err := newPostRequest(ctx, tt.endpoint, op, tt.variables)
 
 			if tt.wantErr {
 				if err == nil {
@@ -251,7 +253,9 @@ func TestNewGetRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			req, err := newGetRequest(t.Context(), "http://example.com/graphql", tt.args.operationName, tt.args.query, tt.args.variables)
+			// Vars is any so that the cases can use variables of different types
+			op := Operation[Query, any, struct{}]{Name: tt.args.operationName, Document: tt.args.query}
+			req, err := newGetRequest(t.Context(), "http://example.com/graphql", op, tt.args.variables)
 
 			if diff := cmp.Diff(tt.want.err, err, cmpopts.EquateErrors()); diff != "" {
 				t.Errorf("error diff(-want +got): %s", diff)

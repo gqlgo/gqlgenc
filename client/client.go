@@ -47,12 +47,13 @@ func (c *Client) withOptions(options ...Option) *Client {
 	return &cc
 }
 
-func (c *Client) do(req *http.Request, out any) error {
+// do sends req and decodes the response into a new Res. The returned Res is never nil, even with an error.
+func (c *Client) do[Res any](req *http.Request) (*Res, error) {
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return new(Res), fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	return parseResponse(resp, out)
+	return parseResponse[Res](resp)
 }

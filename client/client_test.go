@@ -269,7 +269,7 @@ func TestClient_unmarshalResponse(t *testing.T) {
 	}
 }
 
-func TestClient_parseResponse(t *testing.T) {
+func TestDecodeResponse(t *testing.T) {
 	type testUser struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -586,12 +586,12 @@ func TestClient_parseResponse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := parseResponse(tt.args.resp, tt.args.out)
+			err := decodeResponse(tt.args.resp, tt.args.out)
 
 			// Error validation
 			if (err == nil) != (tt.want.err == nil) {
 				// Failure if only one is nil
-				t.Errorf("parseResponse() error:\nwant: %v\n got: %v", tt.want.err, err)
+				t.Errorf("decodeResponse() error:\nwant: %v\n got: %v", tt.want.err, err)
 			} else if err != nil {
 				// For error responses, check error type
 				var gotErrResp *ErrorResponse
@@ -602,37 +602,37 @@ func TestClient_parseResponse(t *testing.T) {
 				if errors.As(err, &gotErrResp) && errors.As(tt.want.err, &wantErrResp) {
 					// Check network error
 					if (gotErrResp.NetworkError == nil) != (wantErrResp.NetworkError == nil) {
-						t.Errorf("parseResponse() network error existence mismatch:\nwant: %v\n got: %v",
+						t.Errorf("decodeResponse() network error existence mismatch:\nwant: %v\n got: %v",
 							wantErrResp.NetworkError != nil, gotErrResp.NetworkError != nil)
 					} else if gotErrResp.NetworkError != nil && wantErrResp.NetworkError != nil {
 						// Compare network error attributes
 						if gotErrResp.NetworkError.Code != wantErrResp.NetworkError.Code ||
 							gotErrResp.NetworkError.Message != wantErrResp.NetworkError.Message {
-							t.Errorf("parseResponse() network error mismatch:\nwant: %v\n got: %v",
+							t.Errorf("decodeResponse() network error mismatch:\nwant: %v\n got: %v",
 								wantErrResp.NetworkError, gotErrResp.NetworkError)
 						}
 					}
 
 					// Check GraphQL errors
 					if (gotErrResp.GqlErrors == nil) != (wantErrResp.GqlErrors == nil) {
-						t.Errorf("parseResponse() GraphQL error existence mismatch:\nwant: %v\n got: %v",
+						t.Errorf("decodeResponse() GraphQL error existence mismatch:\nwant: %v\n got: %v",
 							wantErrResp.GqlErrors != nil, gotErrResp.GqlErrors != nil)
 					} else if gotErrResp.GqlErrors != nil && wantErrResp.GqlErrors != nil {
 						// Compare GraphQL error messages
 						if len(*gotErrResp.GqlErrors) != len(*wantErrResp.GqlErrors) {
-							t.Errorf("parseResponse() GraphQL error count mismatch:\nwant: %v\n got: %v",
+							t.Errorf("decodeResponse() GraphQL error count mismatch:\nwant: %v\n got: %v",
 								len(*wantErrResp.GqlErrors), len(*gotErrResp.GqlErrors))
 						}
 					}
 				} else if !cmputil.EqualErrorMessage(tt.want.err, err) {
-					t.Errorf("parseResponse() error message:\nwant: %v\n got: %v", tt.want.err, err)
+					t.Errorf("decodeResponse() error message:\nwant: %v\n got: %v", tt.want.err, err)
 				}
 			}
 
 			// Data comparison. out is compared for error cases too, because a response
 			// can carry data together with an error (an HTTP error status, for example).
 			if !cmp.Equal(tt.want.out, tt.args.out, cmpopts.EquateEmpty()) {
-				t.Errorf("parseResponse() output:\nwant: %v\n got: %v", tt.want.out, tt.args.out)
+				t.Errorf("decodeResponse() output:\nwant: %v\n got: %v", tt.want.out, tt.args.out)
 			}
 		})
 	}

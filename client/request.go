@@ -37,11 +37,13 @@ type request struct {
 	OperationName string `json:"operationName,omitempty"`
 }
 
-func newPostRequest(ctx context.Context, endpoint, operationName, query string, variables any) (*http.Request, error) {
+// newPostRequest builds a GraphQL-over-HTTP POST request for op with vars. Taking the Operation keeps the
+// operation name, the document and the variables type together, so they cannot be mixed up.
+func newPostRequest[Kind httpKind, Vars, Res any](ctx context.Context, endpoint string, op Operation[Kind, Vars, Res], vars Vars) (*http.Request, error) {
 	graphqlRequest := &request{
-		Query:         query,
-		Variables:     variables,
-		OperationName: operationName,
+		Query:         op.Document,
+		Variables:     vars,
+		OperationName: op.Name,
 	}
 
 	uploads := &uploadCollector{}
@@ -68,15 +70,16 @@ func newPostRequest(ctx context.Context, endpoint, operationName, query string, 
 	return req, nil
 }
 
-// newGetRequest builds a GraphQL-over-HTTP GET request, encoding query,
-// operationName and variables into the URL query string. A GET request has no
-// body, so file uploads are not supported; use Post for operations with
-// graphql.Upload variables.
-func newGetRequest(ctx context.Context, endpoint, operationName, query string, variables any) (*http.Request, error) {
+// newGetRequest builds a GraphQL-over-HTTP GET request for the query op, encoding the document, the operation
+// name and vars into the URL query string. Only query operations are accepted, as with Get. A GET request has
+// no body, so file uploads are not supported; use Post for operations with graphql.Upload variables.
+func newGetRequest[Vars, Res any](ctx context.Context, endpoint string, op Operation[Query, Vars, Res], vars Vars) (*http.Request, error) {
+	query, operationName := op.Document, op.Name
+
 	// Find Uploads with the same marshalers as Post. Encoding as is would put an Upload with a nil File, or an
 	// Upload wrapped in graphql.Omittable, into the URL as JSON without an error.
 	uploads := &uploadCollector{}
-	varsJSON, err := json.Marshal(variables, json.WithMarshalers(uploads.marshalers()))
+	varsJSON, err := json.Marshal(vars, json.WithMarshalers(uploads.marshalers()))
 	if err != nil {
 		return nil, fmt.Errorf("encode variables: %w", err)
 	}

@@ -93,8 +93,7 @@ func TestParseResponse(t *testing.T) {
 			}
 
 			// Call the function under test
-			var result testData
-			err := parseResponse(resp, &result)
+			result, err := parseResponse[testData](resp)
 
 			// Check the expected result
 			if tt.expectError {

@@ -14,7 +14,18 @@ import (
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
-func parseResponse(resp *http.Response, out any) error {
+// parseResponse decodes resp into a new Res. The returned Res is never nil: even with an error it holds the data
+// decoded so far, because a response can carry data together with errors.
+func parseResponse[Res any](resp *http.Response) (*Res, error) {
+	var res Res
+	err := decodeResponse(resp, &res)
+
+	return &res, err
+}
+
+// decodeResponse decodes resp into out, and returns an *ErrorResponse for a non-2xx status or GraphQL errors.
+// It takes out as any so that the typed parseResponse and the tests share it.
+func decodeResponse(resp *http.Response, out any) error {
 	reader := resp.Body
 	if resp.Header.Get("Content-Encoding") == "gzip" {
 		gz, err := gzip.NewReader(resp.Body)
