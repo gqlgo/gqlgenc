@@ -251,13 +251,13 @@ func TestGenCode(t *testing.T) {
 			},
 		},
 		{
-			// Getters are generated for fragment fields too
-			name: "writes a getter for each field when generateGetters is true",
+			// Scalars, named scalars and pointers are returned as values
+			name: "writes a getter returning the field value for each non-struct field when generateGetters is true",
 			args: args{
 				responseType: &codegen.ResponseType{
 					Name: "GetUser_User",
 					Fields: codegen.Fields{
-						{Name: "id", Type: types.Typ[types.String], TypeKind: codegen.Scalar},
+						{Name: "id", Type: types.NewNamed(types.NewTypeName(0, nil, "UserID", nil), types.Typ[types.String], nil), TypeKind: codegen.Scalar},
 						{Name: "name", Type: types.NewPointer(types.Typ[types.String]), TypeKind: codegen.Scalar},
 					},
 				},
@@ -265,10 +265,10 @@ func TestGenCode(t *testing.T) {
 			},
 			want: want{
 				code: "type GetUser_User struct {\n" +
-					"ID string `json:\"id\"`\n" +
+					"ID UserID `json:\"id\"`\n" +
 					"Name *string `json:\"name\"`\n" +
 					"}\n" +
-					"func (t *GetUser_User) GetID() string {\n" +
+					"func (t *GetUser_User) GetID() UserID {\n" +
 					"\tif t == nil {\n" +
 					"\t\tt = &GetUser_User{}\n" +
 					"\t}\n" +
@@ -279,6 +279,31 @@ func TestGenCode(t *testing.T) {
 					"\t\tt = &GetUser_User{}\n" +
 					"\t}\n" +
 					"\treturn t.Name\n" +
+					"}\n",
+			},
+		},
+		{
+			// A struct value returned from a getter is not addressable, so its pointer-receiver getters could not be
+			// chained. Struct fields are returned as pointers to the field
+			name: "writes a getter returning a pointer to the field for each struct field when generateGetters is true",
+			args: args{
+				responseType: &codegen.ResponseType{
+					Name: "GetUser_User",
+					Fields: codegen.Fields{
+						{Name: "address", Type: namedType("GetUser_User_Address"), TypeKind: codegen.Object},
+					},
+				},
+				generateGetters: true,
+			},
+			want: want{
+				code: "type GetUser_User struct {\n" +
+					"Address GetUser_User_Address `json:\"address\"`\n" +
+					"}\n" +
+					"func (t *GetUser_User) GetAddress() *GetUser_User_Address {\n" +
+					"\tif t == nil {\n" +
+					"\t\tt = &GetUser_User{}\n" +
+					"\t}\n" +
+					"\treturn &t.Address\n" +
 					"}\n",
 			},
 		},

@@ -96,22 +96,22 @@ type UpdateUser struct {
 	UpdateUser UpdateUser_UpdateUser `json:"updateUser"`
 }
 
-func (t *UpdateUser) GetUpdateUser() UpdateUser_UpdateUser {
+func (t *UpdateUser) GetUpdateUser() *UpdateUser_UpdateUser {
 	if t == nil {
 		t = &UpdateUser{}
 	}
-	return t.UpdateUser
+	return &t.UpdateUser
 }
 
 type UpdateUser_UpdateUser struct {
 	User UpdateUser_UpdateUser_User `json:"user"`
 }
 
-func (t *UpdateUser_UpdateUser) GetUser() UpdateUser_UpdateUser_User {
+func (t *UpdateUser_UpdateUser) GetUser() *UpdateUser_UpdateUser_User {
 	if t == nil {
 		t = &UpdateUser_UpdateUser{}
 	}
-	return t.User
+	return &t.User
 }
 
 type UpdateUser_UpdateUser_User struct {
@@ -206,11 +206,11 @@ func (t *UserFragment1) GetName() string {
 	}
 	return t.Name
 }
-func (t *UserFragment1) GetProfile() UserFragment1_Profile {
+func (t *UserFragment1) GetProfile() *UserFragment1_Profile {
 	if t == nil {
 		t = &UserFragment1{}
 	}
-	return t.Profile
+	return &t.Profile
 }
 
 type UserFragment1_Profile struct {
@@ -337,11 +337,11 @@ func (t *UserOperation) GetOptionalUser() *UserOperation_OptionalUser {
 	}
 	return t.OptionalUser
 }
-func (t *UserOperation) GetUser() UserOperation_User {
+func (t *UserOperation) GetUser() *UserOperation_User {
 	if t == nil {
 		t = &UserOperation{}
 	}
-	return t.User
+	return &t.User
 }
 
 type UserOperation_Article struct {
@@ -518,17 +518,17 @@ func (t *UserOperation_Article_Addresses) MarshalJSONTo(enc *jsontext.Encoder) e
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_Article_Addresses) GetAddressView() AddressView {
+func (t *UserOperation_Article_Addresses) GetAddressView() *AddressView {
 	if t == nil {
 		t = &UserOperation_Article_Addresses{}
 	}
-	return t.AddressView
+	return &t.AddressView
 }
-func (t *UserOperation_Article_Addresses) GetPrivateAddressFields() PrivateAddressFields {
+func (t *UserOperation_Article_Addresses) GetPrivateAddressFields() *PrivateAddressFields {
 	if t == nil {
 		t = &UserOperation_Article_Addresses{}
 	}
-	return t.PrivateAddressFields
+	return &t.PrivateAddressFields
 }
 func (t *UserOperation_Article_Addresses) GetStreet() string {
 	if t == nil {
@@ -886,17 +886,17 @@ func (t *UserOperation_Article_Profiles) MarshalJSONTo(enc *jsontext.Encoder) er
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_Article_Profiles) GetPrivateProfileFields() PrivateProfileFields {
+func (t *UserOperation_Article_Profiles) GetPrivateProfileFields() *PrivateProfileFields {
 	if t == nil {
 		t = &UserOperation_Article_Profiles{}
 	}
-	return t.PrivateProfileFields
+	return &t.PrivateProfileFields
 }
-func (t *UserOperation_Article_Profiles) GetPublicProfileFields() PublicProfileFields {
+func (t *UserOperation_Article_Profiles) GetPublicProfileFields() *PublicProfileFields {
 	if t == nil {
 		t = &UserOperation_Article_Profiles{}
 	}
-	return t.PublicProfileFields
+	return &t.PublicProfileFields
 }
 
 type UserOperation_Metadata struct {
@@ -1018,17 +1018,17 @@ func (t *UserOperation_User) GetUser() *UserOperation_User_User {
 	}
 	return t.User
 }
-func (t *UserOperation_User) GetUserFragment1() UserFragment1 {
+func (t *UserOperation_User) GetUserFragment1() *UserFragment1 {
 	if t == nil {
 		t = &UserOperation_User{}
 	}
-	return t.UserFragment1
+	return &t.UserFragment1
 }
-func (t *UserOperation_User) GetUserFragment2() UserFragment2 {
+func (t *UserOperation_User) GetUserFragment2() *UserFragment2 {
 	if t == nil {
 		t = &UserOperation_User{}
 	}
-	return t.UserFragment2
+	return &t.UserFragment2
 }
 func (t *UserOperation_User) GetTypename() string {
 	if t == nil {
@@ -1036,11 +1036,11 @@ func (t *UserOperation_User) GetTypename() string {
 	}
 	return t.Typename
 }
-func (t *UserOperation_User) GetAddress() UserOperation_User_Address {
+func (t *UserOperation_User) GetAddress() *UserOperation_User_Address {
 	if t == nil {
 		t = &UserOperation_User{}
 	}
-	return t.Address
+	return &t.Address
 }
 func (t *UserOperation_User) GetDefaultPic() string {
 	if t == nil {
@@ -1096,17 +1096,17 @@ func (t *UserOperation_User) GetOptionalProfile() *UserOperation_User_OptionalPr
 	}
 	return t.OptionalProfile
 }
-func (t *UserOperation_User) GetProfile() UserOperation_User_Profile {
+func (t *UserOperation_User) GetProfile() *UserOperation_User_Profile {
 	if t == nil {
 		t = &UserOperation_User{}
 	}
-	return t.Profile
+	return &t.Profile
 }
-func (t *UserOperation_User) GetProfile2() UserOperation_User_Profile2 {
+func (t *UserOperation_User) GetProfile2() *UserOperation_User_Profile2 {
 	if t == nil {
 		t = &UserOperation_User{}
 	}
-	return t.Profile2
+	return &t.Profile2
 }
 func (t *UserOperation_User) GetSmallPic() string {
 	if t == nil {
@@ -1152,17 +1152,17 @@ func (t *UserOperation_User_Address) MarshalJSONTo(enc *jsontext.Encoder) error 
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_User_Address) GetAddressView() AddressView {
+func (t *UserOperation_User_Address) GetAddressView() *AddressView {
 	if t == nil {
 		t = &UserOperation_User_Address{}
 	}
-	return t.AddressView
+	return &t.AddressView
 }
-func (t *UserOperation_User_Address) GetPrivateAddressFields() PrivateAddressFields {
+func (t *UserOperation_User_Address) GetPrivateAddressFields() *PrivateAddressFields {
 	if t == nil {
 		t = &UserOperation_User_Address{}
 	}
-	return t.PrivateAddressFields
+	return &t.PrivateAddressFields
 }
 func (t *UserOperation_User_Address) GetStreet() string {
 	if t == nil {
@@ -1308,17 +1308,17 @@ func (t *UserOperation_User_OptionalProfile) MarshalJSONTo(enc *jsontext.Encoder
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_User_OptionalProfile) GetPrivateProfileFields() PrivateProfileFields {
+func (t *UserOperation_User_OptionalProfile) GetPrivateProfileFields() *PrivateProfileFields {
 	if t == nil {
 		t = &UserOperation_User_OptionalProfile{}
 	}
-	return t.PrivateProfileFields
+	return &t.PrivateProfileFields
 }
-func (t *UserOperation_User_OptionalProfile) GetPublicProfileFields() PublicProfileFields {
+func (t *UserOperation_User_OptionalProfile) GetPublicProfileFields() *PublicProfileFields {
 	if t == nil {
 		t = &UserOperation_User_OptionalProfile{}
 	}
-	return t.PublicProfileFields
+	return &t.PublicProfileFields
 }
 
 type UserOperation_User_Profile struct {
@@ -1349,17 +1349,17 @@ func (t *UserOperation_User_Profile) MarshalJSONTo(enc *jsontext.Encoder) error 
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_User_Profile) GetPrivateProfileFields() PrivateProfileFields {
+func (t *UserOperation_User_Profile) GetPrivateProfileFields() *PrivateProfileFields {
 	if t == nil {
 		t = &UserOperation_User_Profile{}
 	}
-	return t.PrivateProfileFields
+	return &t.PrivateProfileFields
 }
-func (t *UserOperation_User_Profile) GetPublicProfileFields() PublicProfileFields {
+func (t *UserOperation_User_Profile) GetPublicProfileFields() *PublicProfileFields {
 	if t == nil {
 		t = &UserOperation_User_Profile{}
 	}
-	return t.PublicProfileFields
+	return &t.PublicProfileFields
 }
 
 type UserOperation_User_Profile2 struct {
@@ -1480,11 +1480,11 @@ func (t *UserOperation_User_User) MarshalJSONTo(enc *jsontext.Encoder) error {
 	}
 	return json.MarshalEncode(enc, merged, json.Deterministic(true))
 }
-func (t *UserOperation_User_User) GetUserFragment2() UserFragment2 {
+func (t *UserOperation_User_User) GetUserFragment2() *UserFragment2 {
 	if t == nil {
 		t = &UserOperation_User_User{}
 	}
-	return t.UserFragment2
+	return &t.UserFragment2
 }
 func (t *UserOperation_User_User) GetName() string {
 	if t == nil {

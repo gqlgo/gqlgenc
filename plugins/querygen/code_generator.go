@@ -3,6 +3,7 @@ package querygen
 import (
 	"fmt"
 	"go/token"
+	"go/types"
 	"slices"
 	"strconv"
 	"strings"
@@ -205,12 +206,22 @@ func writeMarshalMethod(buf *strings.Builder, responseType *codegen.ResponseType
 
 // writeGetter writes the getter of a field. The getter can be called on a nil receiver, in which case it returns
 // the zero value of the field.
+//
+// A field of a struct type is returned as a pointer to the field, so that getters can be chained
+// (t.GetUser().GetName()): getters have pointer receivers, and a returned struct value is not addressable. The
+// returned pointer is never nil; on a nil receiver it points to a new zero value. Other types (scalars, pointers,
+// slices) are returned as values.
 func writeGetter(buf *strings.Builder, typeName string, field *codegen.Field, imports *gosrc.Imports) {
+	returnType, returnExpr := imports.TypeString(field.Type), "t."+field.GoName()
+	if _, ok := field.Type.Underlying().(*types.Struct); ok {
+		returnType, returnExpr = "*"+returnType, "&"+returnExpr
+	}
+
 	fmt.Fprintf(buf, `func (t *%s) Get%s() %s {
 	if t == nil {
 		t = &%s{}
 	}
-	return t.%s
+	return %s
 }
-`, typeName, field.GoName(), imports.TypeString(field.Type), typeName, field.GoName())
+`, typeName, field.GoName(), returnType, typeName, returnExpr)
 }

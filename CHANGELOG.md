@@ -208,7 +208,7 @@ type UserOperation_User_User struct {
 
 #### generate.query.getters option
 
-- Added the `generate.query.getters` option. It selects whether to generate nil-safe getters for all types generated in query_gen.go (response types and generated fragment types) (default false)
+- Added the `generate.query.getters` option. It selects whether to generate nil-safe getters for all types generated in query_gen.go (response types and generated fragment types) (default false). A getter of a struct field returns a pointer to the field, so getters can be chained (`t.GetUser().GetName()`); getters of other fields (scalars including named scalars such as `domain.ID`, pointers, slices) return the value. v0 also returned named scalars as pointers
 
 #### Support for the @goField directive
 
