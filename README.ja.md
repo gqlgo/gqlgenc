@@ -520,6 +520,128 @@ v0 の `RequestInterceptor`（`func(ctx, req, gqlInfo, res, next) error`）の�
 
 テストでは in-memory transport を返す `Option`（上の `withTransport` 等）で差し替えます。
 
+#### interceptor を自作する
+
+gqlgenc は interceptor を持ちませんが、公開している API だけで、次の 2 つの層のどちらかに作れます。interceptor が何を見る必要があるかで層を選んでください。
+
+| 層 | 見えるもの | 向いている用途 |
+|---|---|---|
+| 通信（`http.RoundTripper`） | HTTP のリクエストとレスポンス（ヘッダー・URL・ステータス・生の JSON ボディの `errors`・`extensions`） | ヘッダー・認証・ログ・HTTP ステータスによる再送・レートリミット |
+| 呼び出し（`Post` を包む関数） | operation 名・型付きの変数・デコード済みのレスポンス・`gqlerror.List` / `*client.HTTPError` としてのエラー | デコード済みレスポンスの後処理・GraphQL のエラーコードによる再送・operation ごとの処理 |
+
+**通信の層。** v0 の interceptor と同じ形の interceptor です。パース済みの GraphQL リクエストを受け取り、`next` を呼んで送信します。`next` を複数回呼べば再送になります（POST のボディは `req.GetBody` で巻き戻せます）。デコードは transport の後段で行われるため、デコード済みのレスポンスはここからは見えません。
+
+```go
+// GraphQLRequest は interceptor が見る GraphQL リクエスト
+type GraphQLRequest struct {
+    Query         string         `json:"query"`
+    Variables     jsontext.Value `json:"variables"`
+    OperationName string         `json:"operationName"`
+}
+
+// Interceptor はパース済みのリクエストを受け取り、next を呼んで送信する
+type Interceptor func(req *http.Request, gql GraphQLRequest, next func(*http.Request) (*http.Response, error)) (*http.Response, error)
+
+// parseGraphQLRequest は POST のボディ（JSON）か GET のクエリパラメータから GraphQL リクエストを読む
+func parseGraphQLRequest(req *http.Request) (GraphQLRequest, error) {
+    var gql GraphQLRequest
+    if req.Method == http.MethodGet {
+        q := req.URL.Query()
+        gql.Query, gql.OperationName = q.Get("query"), q.Get("operationName")
+        gql.Variables = jsontext.Value(q.Get("variables"))
+        return gql, nil
+    }
+    if strings.HasPrefix(req.Header.Get("Content-Type"), "multipart/form-data") {
+        return gql, nil // アップロード: リクエストは "operations" パートにある。この例ではパースしない
+    }
+    body, err := readRequestBody(req) // 上で定義したもの
+    if err != nil {
+        return gql, err
+    }
+    err = json.Unmarshal(body, &gql)
+    return gql, err
+}
+
+// withInterceptors は interceptor を 1 つの transport につなぐ。先頭の interceptor が最初に（最も外側で）動く
+func withInterceptors(interceptors ...Interceptor) client.Option {
+    return withTransport(func(base http.RoundTripper) http.RoundTripper {
+        return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+            req = req.Clone(req.Context()) // RoundTripper は元のリクエストを変更しない
+            gql, err := parseGraphQLRequest(req)
+            if err != nil {
+                return nil, err
+            }
+            next := base.RoundTrip
+            for i := len(interceptors) - 1; i >= 0; i-- {
+                interceptor, inner := interceptors[i], next
+                next = func(req *http.Request) (*http.Response, error) { return interceptor(req, gql, inner) }
+            }
+            return next(req)
+        })
+    })
+}
+
+// operation 名・ステータスコード・所要時間をログに出す interceptor
+func logging(req *http.Request, gql GraphQLRequest, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+    start := time.Now()
+    resp, err := next(req)
+    if err != nil {
+        return nil, err
+    }
+    log.Printf("%s: %d in %s", gql.OperationName, resp.StatusCode, time.Since(start))
+    return resp, nil
+}
+
+c5 := client.NewClient(endpoint, withInterceptors(logging))
+```
+
+**呼び出しの層。** `Post` を包む関数は、デコード済みのレスポンスとパース済みのエラーを見られるため、ボディをパースする必要がありません。`Operation` は operation の種類を型引数として持つため、包む関数は独自の制約で query と mutation を受け取れます。その制約の型集合は `Post` の制約と同じなので、`Post` に渡せます。
+
+```go
+// CallInterceptor は operation 名・型付きの変数・デコード済みのレスポンスを受け取る
+type CallInterceptor func(ctx context.Context, opName string, vars any, next func(context.Context) (any, error)) (any, error)
+
+// PostWithInterceptors は query か mutation の operation を、interceptor を通して c.Post で実行する。
+// 先頭の interceptor が最初に（最も外側で）動く
+func PostWithInterceptors[Kind interface{ client.Query | client.Mutation }, Vars, Res any](ctx context.Context, c *client.Client, op client.Operation[Kind, Vars, Res], vars Vars, interceptors ...CallInterceptor) (*Res, error) {
+    call := func(ctx context.Context) (any, error) { return c.Post(ctx, op, vars) }
+    for i := len(interceptors) - 1; i >= 0; i-- {
+        interceptor, inner := interceptors[i], call
+        call = func(ctx context.Context) (any, error) { return interceptor(ctx, op.Name, vars, inner) }
+    }
+    res, err := call(ctx)
+    r, _ := res.(*Res)
+    return r, err
+}
+
+// すべての GraphQL エラーのコードが "NETWORK" である間、最大 3 回再送する interceptor。
+// mutation は冪等ではないため、query を実行するときだけ渡す
+// （または client.Operation[client.Query, Vars, Res] だけを受け取る query 専用の関数を書く）
+func retryNetworkErrors(ctx context.Context, opName string, vars any, next func(context.Context) (any, error)) (any, error) {
+    for attempt := 1; ; attempt++ {
+        res, err := next(ctx)
+        var gqlErrs gqlerror.List
+        if err == nil || attempt == 3 || !errors.As(err, &gqlErrs) || !allNetwork(gqlErrs) {
+            return res, err
+        }
+        log.Printf("retrying %s (attempt %d): %v", opName, attempt, err)
+    }
+}
+
+func allNetwork(errs gqlerror.List) bool {
+    for _, e := range errs {
+        if code, _ := e.Extensions["code"].(string); code != "NETWORK" {
+            return false
+        }
+    }
+    return len(errs) > 0
+}
+
+res, err := PostWithInterceptors(ctx, c, query.GetUserOp, query.GetUserVars{ID: "user-1"}, retryNetworkErrors)
+```
+
+2 つの層は組み合わせられます。HTTP に関わる処理は `withInterceptors(...)` を `NewClient` に渡し、型に関わる処理は呼び出しを `PostWithInterceptors` で包みます。
+
 ### リクエスト仕様
 
 - HTTP POST で送信する
