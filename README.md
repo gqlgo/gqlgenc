@@ -520,6 +520,128 @@ Note that if you set `Accept-Encoding: gzip` yourself, the response body the tra
 
 In tests, swap in an in-memory transport with an `Option` that returns it (such as `withTransport` above).
 
+#### Building Your Own Interceptor
+
+gqlgenc has no interceptor, but you can build one with the public API in either of two layers. Choose the layer by what the interceptor needs to see.
+
+| Layer | Sees | Use for |
+|---|---|---|
+| Transport (`http.RoundTripper`) | The HTTP request and response: headers, URL, status, raw JSON body (`errors`, `extensions`) | Headers, authentication, logging, retries on HTTP status, rate limits |
+| Call (a function that wraps `Post`) | The operation name, the typed variables, the decoded response, and the errors as `gqlerror.List` / `*client.HTTPError` | Post-processing decoded responses, retries on GraphQL error codes, per-operation handling |
+
+**Transport layer.** An interceptor in the shape of the v0 interceptor: it receives the parsed GraphQL request and calls `next` to send it. Calling `next` more than once retries the request (`req.GetBody` rewinds a POST body). The decoded response is not visible here, because decoding happens after the transport.
+
+```go
+// GraphQLRequest is the GraphQL request an interceptor sees
+type GraphQLRequest struct {
+    Query         string         `json:"query"`
+    Variables     jsontext.Value `json:"variables"`
+    OperationName string         `json:"operationName"`
+}
+
+// Interceptor receives the parsed request and calls next to send it
+type Interceptor func(req *http.Request, gql GraphQLRequest, next func(*http.Request) (*http.Response, error)) (*http.Response, error)
+
+// parseGraphQLRequest reads the GraphQL request from a POST body (JSON) or from the GET query parameters
+func parseGraphQLRequest(req *http.Request) (GraphQLRequest, error) {
+    var gql GraphQLRequest
+    if req.Method == http.MethodGet {
+        q := req.URL.Query()
+        gql.Query, gql.OperationName = q.Get("query"), q.Get("operationName")
+        gql.Variables = jsontext.Value(q.Get("variables"))
+        return gql, nil
+    }
+    if strings.HasPrefix(req.Header.Get("Content-Type"), "multipart/form-data") {
+        return gql, nil // Uploads: the request is in the "operations" part; not parsed in this example
+    }
+    body, err := readRequestBody(req) // defined above
+    if err != nil {
+        return gql, err
+    }
+    err = json.Unmarshal(body, &gql)
+    return gql, err
+}
+
+// withInterceptors chains interceptors into one transport. The first interceptor runs first (outermost)
+func withInterceptors(interceptors ...Interceptor) client.Option {
+    return withTransport(func(base http.RoundTripper) http.RoundTripper {
+        return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+            req = req.Clone(req.Context()) // A RoundTripper must not modify the original request
+            gql, err := parseGraphQLRequest(req)
+            if err != nil {
+                return nil, err
+            }
+            next := base.RoundTrip
+            for i := len(interceptors) - 1; i >= 0; i-- {
+                interceptor, inner := interceptors[i], next
+                next = func(req *http.Request) (*http.Response, error) { return interceptor(req, gql, inner) }
+            }
+            return next(req)
+        })
+    })
+}
+
+// An interceptor that logs the operation name, the status code, and the duration
+func logging(req *http.Request, gql GraphQLRequest, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+    start := time.Now()
+    resp, err := next(req)
+    if err != nil {
+        return nil, err
+    }
+    log.Printf("%s: %d in %s", gql.OperationName, resp.StatusCode, time.Since(start))
+    return resp, nil
+}
+
+c5 := client.NewClient(endpoint, withInterceptors(logging))
+```
+
+**Call layer.** A function that wraps `Post` sees the decoded response and the parsed errors, so it needs no body parsing. `Operation` carries the operation kind as a type parameter, so the wrapper accepts queries and mutations with its own constraint; `Post` accepts that constraint because its type set is the same.
+
+```go
+// CallInterceptor receives the operation name, the typed variables, and the decoded response
+type CallInterceptor func(ctx context.Context, opName string, vars any, next func(context.Context) (any, error)) (any, error)
+
+// PostWithInterceptors runs a query or mutation operation with c.Post through the interceptors.
+// The first interceptor runs first (outermost)
+func PostWithInterceptors[Kind interface{ client.Query | client.Mutation }, Vars, Res any](ctx context.Context, c *client.Client, op client.Operation[Kind, Vars, Res], vars Vars, interceptors ...CallInterceptor) (*Res, error) {
+    call := func(ctx context.Context) (any, error) { return c.Post(ctx, op, vars) }
+    for i := len(interceptors) - 1; i >= 0; i-- {
+        interceptor, inner := interceptors[i], call
+        call = func(ctx context.Context) (any, error) { return interceptor(ctx, op.Name, vars, inner) }
+    }
+    res, err := call(ctx)
+    r, _ := res.(*Res)
+    return r, err
+}
+
+// An interceptor that retries up to 3 times while every GraphQL error has the code "NETWORK".
+// Mutations are not idempotent, so pass it only when running queries
+// (or write a query-only wrapper that takes client.Operation[client.Query, Vars, Res])
+func retryNetworkErrors(ctx context.Context, opName string, vars any, next func(context.Context) (any, error)) (any, error) {
+    for attempt := 1; ; attempt++ {
+        res, err := next(ctx)
+        var gqlErrs gqlerror.List
+        if err == nil || attempt == 3 || !errors.As(err, &gqlErrs) || !allNetwork(gqlErrs) {
+            return res, err
+        }
+        log.Printf("retrying %s (attempt %d): %v", opName, attempt, err)
+    }
+}
+
+func allNetwork(errs gqlerror.List) bool {
+    for _, e := range errs {
+        if code, _ := e.Extensions["code"].(string); code != "NETWORK" {
+            return false
+        }
+    }
+    return len(errs) > 0
+}
+
+res, err := PostWithInterceptors(ctx, c, query.GetUserOp, query.GetUserVars{ID: "user-1"}, retryNetworkErrors)
+```
+
+The two layers can be combined: pass `withInterceptors(...)` to `NewClient` for HTTP concerns, and wrap the calls with `PostWithInterceptors` for typed concerns.
+
 ### Request Specification
 
 - Sent with HTTP POST
