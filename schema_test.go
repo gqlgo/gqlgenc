@@ -206,6 +206,12 @@ func TestBindTypes(t *testing.T) {
 	)
 	// builtinIDModel is the binding gqlgen's Init() injects for ID
 	builtinIDModel := []string{"github.com/99designs/gqlgen/graphql.ID", "github.com/99designs/gqlgen/graphql.IntID"}
+	// workDir is the current directory, where gqlgen puts outputs given with a relative path. Its Go files declare
+	// package main, so gqlgen derives the name main for it
+	workDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// newSchema builds a schema per test. bindTypes sorts Implements, so schemas are not reused
 	newSchema := func() *ast.Schema {
@@ -301,6 +307,29 @@ type Query { user: User }`,
 				userImplements: []string{"Entity", "Node"},
 				dateModel:      []string{stringModel},
 				idModel:        []string{autobindBuiltinPkg + ".ID"},
+				configModels:   nil,
+			},
+		},
+		{
+			// The model's package name was decided at configuration load time (e.g. from the package clause of the
+			// previous output), and can differ from the name gqlgen derives from the directory once the previous
+			// output is moved out. The outputs gqlgen requires but gqlgenc does not use get the model's package name,
+			// so Init() does not fail with "exec and model define the same import path with different package names".
+			// modelgen binds the custom scalars when a model is generated, so Date is not bound here
+			name: "binds types when the model package name differs from the name derived from its directory",
+			args: args{
+				cfg: &config.Config{
+					ModelGen: config.PackageConfig{
+						Filename:   filepath.ToSlash(filepath.Join(workDir, "model_gen.go")),
+						Package:    "previousname",
+						ImportPath: "github.com/Yamashou/gqlgenc/v3",
+					},
+				},
+			},
+			want: want{
+				userImplements: []string{"Entity", "Node"},
+				dateModel:      nil,
+				idModel:        builtinIDModel,
 				configModels:   nil,
 			},
 		},

@@ -136,8 +136,21 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		models.Add(typeName, goType)
 	}
 
-	// File name for output locations that gqlgen requires but client generation does not use.
-	const unusedGenFilename = "generated.go"
+	// Output location for exec / resolver / federation, which gqlgen requires but client generation does not use.
+	// gqlgen's Init() requires outputs in the same directory as the model to have the same package name. When
+	// Package is empty, gqlgen derives it from the directory at Init() time, while cfg.ModelGen.Package was decided
+	// at configuration load time (from the package clause of a Go file that was there, such as the previous
+	// output). Once the previous output is moved out, a directory without other Go files yields the directory name
+	// instead (directive_test_x vs directivetestx), and Init() fails. So put them next to the model with the
+	// model's package name. Without a model, nothing is compared, and gqlgen derives the name from the current
+	// directory.
+	unusedGen := gqlgenconfig.PackageConfig{Filename: "generated.go"}
+	if cfg.ModelGen.IsDefined() {
+		unusedGen = gqlgenconfig.PackageConfig{
+			Filename: filepath.Join(cfg.ModelGen.Dir(), "generated.go"),
+			Package:  cfg.ModelGen.Package,
+		}
+	}
 
 	gqlgenCfg := &gqlgenconfig.Config{
 		Schema: schema,
@@ -151,9 +164,9 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 		EnableModelJsonOmitzeroTag:  new(true),
 		EnableModelJsonOmitemptyTag: new(false),
 		Directives:                  make(map[string]gqlgenconfig.DirectiveConfig),
-		Exec:                        gqlgenconfig.ExecConfig{Filename: unusedGenFilename},
-		Resolver:                    gqlgenconfig.ResolverConfig{Filename: unusedGenFilename},
-		Federation:                  gqlgenconfig.PackageConfig{Filename: unusedGenFilename},
+		Exec:                        gqlgenconfig.ExecConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
+		Resolver:                    gqlgenconfig.ResolverConfig{Filename: unusedGen.Filename, Package: unusedGen.Package},
+		Federation:                  unusedGen,
 	}
 	// Init() creates Packages only when it is nil, so passing the previous configuration's cache needs only one
 	// go list and type check. templates.Render evicts packages rewritten by generation, so reusing it is safe.
