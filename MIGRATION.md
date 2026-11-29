@@ -198,6 +198,8 @@ The arguments of v0's `RequestInterceptor` (`func(ctx, req, gqlInfo, res, next) 
 
 See the "Customizing HTTP (Headers and Authentication)" section of [README.md](./README.md) for details.
 
+If you want to keep writing interceptors, see "[Building Your Own Interceptor](./README.md#building-your-own-interceptor)" in README.md. It shows how to build one in two layers with the public API: an interceptor in the shape of the v0 interceptor on top of `http.RoundTripper` (the parsed request and `next`), and a function that wraps `Post` (`PostWithInterceptors`), which sees the typed variables, the decoded response (the counterpart of v0's `res`), and the errors as `gqlerror.List`.
+
 ## 6. Error handling
 
 In v0, you extracted `clientv2.ErrorResponse` (`NetworkError *HTTPError` / `GqlErrors *GqlErrorList`) with `errors.As`.
