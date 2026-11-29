@@ -201,7 +201,11 @@ func TestBindTypes(t *testing.T) {
 	const (
 		stringModel = "github.com/99designs/gqlgen/graphql.String"
 		timeModel   = "github.com/99designs/gqlgen/graphql.Time"
+		// autobindBuiltinPkg defines a type named after the built-in scalar ID
+		autobindBuiltinPkg = "github.com/Yamashou/gqlgenc/v3/testdata/autobind-builtin/domain"
 	)
+	// builtinIDModel is the binding gqlgen's Init() injects for ID
+	builtinIDModel := []string{"github.com/99designs/gqlgen/graphql.ID", "github.com/99designs/gqlgen/graphql.IntID"}
 
 	// newSchema builds a schema per test. bindTypes sorts Implements, so schemas are not reused
 	newSchema := func() *ast.Schema {
@@ -226,6 +230,8 @@ type Query { user: User }`,
 		userModel []string
 		// dateModel is the Go type scalar Date is bound to
 		dateModel []string
+		// idModel is the Go type the built-in scalar ID is bound to
+		idModel []string
 		// configModels is the configuration's bind.type.named after bindTypes
 		configModels map[string]string
 		err          error
@@ -245,6 +251,7 @@ type Query { user: User }`,
 			want: want{
 				userImplements: []string{"Entity", "Node"},
 				dateModel:      []string{stringModel},
+				idModel:        builtinIDModel,
 				configModels:   nil,
 			},
 		},
@@ -259,6 +266,7 @@ type Query { user: User }`,
 			want: want{
 				userImplements: []string{"Entity", "Node"},
 				dateModel:      []string{timeModel},
+				idModel:        builtinIDModel,
 				configModels:   map[string]string{"Date": timeModel},
 			},
 		},
@@ -276,7 +284,40 @@ type Query { user: User }`,
 				userImplements: []string{"Entity", "Node"},
 				userModel:      []string{"github.com/Yamashou/gqlgenc/v3/testdata/integration/basic/domain.User"},
 				dateModel:      []string{"github.com/Yamashou/gqlgenc/v3/testdata/integration/basic/domain.Email"},
+				idModel:        builtinIDModel,
 				configModels:   map[string]string{"Date": "domain.Email"},
+			},
+		},
+		{
+			// Like gqlgen, which runs autobind before injecting the built-in bindings, a same-named type in
+			// bind.type.packages takes precedence over the built-in binding of ID
+			name: "binds the built-in scalar ID to the same-named type in bind.type.packages",
+			args: args{
+				cfg: &config.Config{
+					TypeAutobind: []string{autobindBuiltinPkg},
+				},
+			},
+			want: want{
+				userImplements: []string{"Entity", "Node"},
+				dateModel:      []string{stringModel},
+				idModel:        []string{autobindBuiltinPkg + ".ID"},
+				configModels:   nil,
+			},
+		},
+		{
+			// bind.type.named is an explicit binding, so autobind does not replace it
+			name: "bind.type.named of ID takes precedence over the same-named type in bind.type.packages",
+			args: args{
+				cfg: &config.Config{
+					TypeAutobind: []string{autobindBuiltinPkg},
+					Models:       map[string]string{"ID": stringModel},
+				},
+			},
+			want: want{
+				userImplements: []string{"Entity", "Node"},
+				dateModel:      []string{stringModel},
+				idModel:        []string{stringModel},
+				configModels:   map[string]string{"ID": stringModel},
 			},
 		},
 		{
@@ -322,13 +363,14 @@ type Query { user: User }`,
 				t.Errorf("error diff(-want +got): %s", diff)
 			}
 
-			var gotUserImplements, gotUserModel, gotDateModel []string
+			var gotUserImplements, gotUserModel, gotDateModel, gotIDModel []string
 			if got != nil {
 				for _, definition := range got.Schema.Implements["User"] {
 					gotUserImplements = append(gotUserImplements, definition.Name)
 				}
 				gotUserModel = []string(got.Models["User"].Model)
 				gotDateModel = []string(got.Models["Date"].Model)
+				gotIDModel = []string(got.Models["ID"].Model)
 
 				// Postcondition: the gqlgen configuration carried over to the next configuration is this one
 				if cache.gqlgen != got {
@@ -343,6 +385,9 @@ type Query { user: User }`,
 			}
 			if diff := cmp.Diff(tt.want.dateModel, gotDateModel); diff != "" {
 				t.Errorf("dateModel diff(-want +got): %s", diff)
+			}
+			if diff := cmp.Diff(tt.want.idModel, gotIDModel); diff != "" {
+				t.Errorf("idModel diff(-want +got): %s", diff)
 			}
 			if diff := cmp.Diff(tt.want.configModels, tt.args.cfg.Models); diff != "" {
 				t.Errorf("configModels diff(-want +got): %s", diff)

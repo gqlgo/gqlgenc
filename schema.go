@@ -195,7 +195,7 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 	cache.binder.SetFallback(gqlgenCfg.Packages.LoadWithTypes)
 
 	endAutobind := perf.Region(ctx, "bindTypes/autobind")
-	err := autobind(cache.binder, schema, gqlgenCfg.Models, cfg.TypeAutobind)
+	err := autobind(cache.binder, schema, gqlgenCfg.Models, cfg.Models, cfg.TypeAutobind)
 	endAutobind()
 	if err != nil {
 		return nil, fmt.Errorf("autobind failed: %w", err)
@@ -217,15 +217,24 @@ func bindTypes(ctx context.Context, cfg *config.Config, schema *ast.Schema, cach
 }
 
 // autobind does what gqlgen's Config.autobind does, using the binder that reads only export data.
-// It binds schema types that have no binding to Go types with the same names in the autobind packages. It also
-// rewrites short-form bindings of the form "packagename.TypeName" into the form that includes the import path.
-func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.TypeMap, autobindPkgs []string) error {
+// It binds schema types that have no explicit binding to Go types with the same names in the autobind packages.
+// It also rewrites short-form bindings of the form "packagename.TypeName" into the form that includes the import
+// path.
+//
+// An explicit binding is one in bind.type.named (named) or a @goModel directive in the schema. gqlgen runs autobind
+// before injecting the built-in bindings (ID, String, Int, ...), but here autobind runs after Init(), which has
+// already injected them. So a built-in binding is not treated as explicit: a same-named type in the autobind
+// packages (e.g. domain.ID) replaces it, giving the same result as gqlgen.
+func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.TypeMap, named map[string]string, autobindPkgs []string) error {
 	if len(autobindPkgs) == 0 {
 		return nil
 	}
 
 	for _, t := range schema.Types {
-		if models.UserDefined(t.Name) || models[t.Name].ForceGenerate {
+		if _, ok := named[t.Name]; ok {
+			continue
+		}
+		if t.Directives.ForName(gqlgenconfig.DirGoModel) != nil || models[t.Name].ForceGenerate {
 			continue
 		}
 
@@ -234,7 +243,10 @@ func autobind(binder *typebind.Binder, schema *ast.Schema, models gqlgenconfig.T
 			return err //nolint:wrapcheck // the error names the package that cannot be loaded, and the caller bindTypes adds context
 		}
 		if goType != "" {
-			models.Add(t.Name, goType)
+			// Replace instead of models.Add, which would append to the built-in binding and keep it first.
+			entry := models[t.Name]
+			entry.Model = gqlgenconfig.StringList{goType}
+			models[t.Name] = entry
 		}
 	}
 

@@ -31,6 +31,7 @@ For migration steps from v0, see [MIGRATION.md](./MIGRATION.md).
 - Generation of nil-safe getters is toggled with `generate.query.getters: true`. Response types are always generated as exported types (the old `export_query_type` toggle has been removed)
 - Unknown fields in the configuration file are an error
 - A package in `bind.type.packages` or `bind.fragment.packages` that does not exist (a package that belongs to no module) is an error. Previously, generation succeeded without binding any types. This matches gqlgen's handling of `autobind`
+- A Go type in `bind.type.packages` named after a built-in scalar (`ID`, `String`, `Int`, `Float`, `Boolean`, ...) takes precedence over gqlgen's built-in binding, as with v0 and gqlgen's `autobind` (e.g. `ID` is bound to `domain.ID`, not `string`). `bind.type.named` and `@goModel` still take precedence over `bind.type.packages`
 - All options under v0's `generate` have been removed as part of the section reorganization. This covers `prefix` / `suffix` / `unamedPattern` (customizing generated type names), `client` / `clientInterfaceName` (the client generation toggle and interface name), `clientV2`, `enableClientJsonOmitemptyTag` / `enableClientJsonOmitzeroTag` (JSON tag toggles; v1 always uses `omitzero`), and `onlyUsedModels` (in v1 this is `generate.model.onlyUsed`, enabled by default; see "Model generation limited to Input and Enum types")
 
 ```yaml
