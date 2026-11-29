@@ -3,9 +3,11 @@ package client
 import (
 	"bytes"
 	"compress/gzip"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -559,7 +561,14 @@ func TestDecodeResponse(t *testing.T) {
 				out: &struct {
 					User testUser `json:"user"`
 				}{},
-				err: errors.New(`http status is OK but failed to decode response data: json: cannot unmarshal JSON string into Go struct { User client.testUser "json:\"user\"" }`),
+				// json/v2 randomizes the wording of its error messages ("cannot" / "unable to") per process, so
+				// the error is compared by the kind of the JSON value and the Go type, not by its message
+				err: &json.SemanticError{
+					JSONKind: '"',
+					GoType: reflect.TypeFor[struct {
+						User testUser `json:"user"`
+					}](),
+				},
 			},
 		},
 		{
@@ -594,12 +603,21 @@ func TestDecodeResponse(t *testing.T) {
 				t.Errorf("decodeResponse() error:\nwant: %v\n got: %v", tt.want.err, err)
 			} else if err != nil {
 				// For error responses, check error type
-				var gotErrResp *ErrorResponse
+				wantSemanticErr, wantIsSemanticErr := errors.AsType[*json.SemanticError](tt.want.err)
+				gotErrResp, gotIsErrResp := errors.AsType[*ErrorResponse](err)
+				wantErrResp, wantIsErrResp := errors.AsType[*ErrorResponse](tt.want.err)
 
-				var wantErrResp *ErrorResponse
-
-				// Check if errors are ErrorResponse type
-				if errors.As(err, &gotErrResp) && errors.As(tt.want.err, &wantErrResp) {
+				// Check if errors are json.SemanticError or ErrorResponse type
+				switch {
+				case wantIsSemanticErr:
+					gotSemanticErr, ok := errors.AsType[*json.SemanticError](err)
+					if !ok {
+						t.Errorf("decodeResponse() error type:\nwant: *json.SemanticError\n got: %v", err)
+					} else if gotSemanticErr.JSONKind != wantSemanticErr.JSONKind || gotSemanticErr.GoType != wantSemanticErr.GoType {
+						t.Errorf("decodeResponse() semantic error:\nwant: JSON kind %v into %v\n got: JSON kind %v into %v",
+							wantSemanticErr.JSONKind, wantSemanticErr.GoType, gotSemanticErr.JSONKind, gotSemanticErr.GoType)
+					}
+				case gotIsErrResp && wantIsErrResp:
 					// Check network error
 					if (gotErrResp.NetworkError == nil) != (wantErrResp.NetworkError == nil) {
 						t.Errorf("decodeResponse() network error existence mismatch:\nwant: %v\n got: %v",
@@ -624,7 +642,7 @@ func TestDecodeResponse(t *testing.T) {
 								len(*wantErrResp.GqlErrors), len(*gotErrResp.GqlErrors))
 						}
 					}
-				} else if !cmputil.EqualErrorMessage(tt.want.err, err) {
+				case !cmputil.EqualErrorMessage(tt.want.err, err):
 					t.Errorf("decodeResponse() error message:\nwant: %v\n got: %v", tt.want.err, err)
 				}
 			}
