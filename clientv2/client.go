@@ -311,6 +311,23 @@ func (c *Client) chainInterceptors(interceptors []RequestInterceptor) RequestInt
 	return ChainInterceptor(all...)
 }
 
+// parseMultipartFiles takes the uploads out of the variables of a request.
+//
+// Arguments:
+//   - vars: the variables passed to Post
+//
+// Returns:
+//   - []MultipartFilesGroup: one group per variable that holds at least one file
+//   - map[string][]string: the multipart map field, from file index to variable path
+//   - map[string]any: a copy of vars in which every file is replaced by a placeholder
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - vars is not modified
+//   - the groups are empty exactly when vars holds no file
+//   - a nil upload and a nil list of uploads are left in the returned variables as they are
 func parseMultipartFiles(
 	vars map[string]any,
 ) ([]MultipartFilesGroup, map[string][]string, map[string]any) {
@@ -354,6 +371,11 @@ func parseMultipartFiles(
 
 			addSingleUpload(k, *item)
 		case []*graphql.Upload:
+			// A nil list stays in the variables, to be encoded like any other nil slice.
+			if item == nil {
+				continue
+			}
+
 			// Placeholders for the files; nil elements stay null in the operations body.
 			placeholders := make([]any, len(item))
 			vars[k] = placeholders
@@ -376,6 +398,11 @@ func parseMultipartFiles(
 				})
 
 				i++
+			}
+
+			// A list without a file adds no group, so that the request stays a JSON request.
+			if len(groupFiles) == 0 {
+				continue
 			}
 
 			multipartFilesGroups = append(multipartFilesGroups, MultipartFilesGroup{

@@ -717,6 +717,25 @@ func Test_parseMultipartFiles(t *testing.T) {
 		require.Equal(t, []any{struct{}{}, nil}, varsMutated["fieldFiles"])
 	})
 
+	t.Run("has no file in files", func(t *testing.T) {
+		t.Parallel()
+
+		for _, fieldFiles := range [][]*graphql.Upload{nil, {}, {nil}} {
+			multipartFilesGroups, mapping, _ := parseMultipartFiles(map[string]any{"fieldFiles": fieldFiles})
+
+			require.Empty(t, mapping)
+			require.Empty(t, multipartFilesGroups)
+		}
+	})
+
+	t.Run("keeps a nil list of files", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, varsMutated := parseMultipartFiles(map[string]any{"fieldFiles": []*graphql.Upload(nil)})
+
+		require.Equal(t, []*graphql.Upload(nil), varsMutated["fieldFiles"])
+	})
+
 	t.Run("does not modify the caller's vars", func(t *testing.T) {
 		t.Parallel()
 
@@ -2106,6 +2125,85 @@ func TestClientPostMultipartUsesClientEncoder(t *testing.T) {
 	)
 	require.JSONEq(t, `{"0":["variables.file"]}`, form.Value["map"][0])
 	require.Len(t, form.File["0"], 1)
+}
+
+// TestClientPostUploadListWithoutFile verifies that a list of uploads that holds no file does not
+// turn the request into a multipart form, and that a nil list is encoded like any other nil slice.
+func TestClientPostUploadListWithoutFile(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		options *Options
+		files   []*graphql.Upload
+		want    string
+	}{
+		{
+			name:  "nil list is sent as null",
+			files: nil,
+			want:  `{"query":"mutation { upload }","variables":{"files":null},"operationName":"Upload"}`,
+		},
+		{
+			name:    "nil list is sent as an empty array when the option is enabled",
+			options: &Options{EncodeNilSliceAsEmptyArray: true},
+			files:   nil,
+			want:    `{"query":"mutation { upload }","variables":{"files":[]},"operationName":"Upload"}`,
+		},
+		{
+			name:  "empty list is sent as an empty array",
+			files: []*graphql.Upload{},
+			want:  `{"query":"mutation { upload }","variables":{"files":[]},"operationName":"Upload"}`,
+		},
+		{
+			name:  "list of a nil upload is sent as a list of null",
+			files: []*graphql.Upload{nil},
+			want:  `{"query":"mutation { upload }","variables":{"files":[null]},"operationName":"Upload"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpClient := &captureHTTPClient{}
+			client := NewClient(httpClient, "https://example.com/graphql", tt.options)
+
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, map[string]any{"files": tt.files})
+			require.NoError(t, err)
+			require.Equal(t, "application/json; charset=utf-8", httpClient.contentType)
+			require.JSONEq(t, tt.want, string(httpClient.body))
+		})
+	}
+}
+
+// TestClientPostMultipartNilUploadList verifies that a nil list of uploads stays null in a request
+// that is a multipart form because of another variable.
+func TestClientPostMultipartNilUploadList(t *testing.T) {
+	t.Parallel()
+
+	httpClient := &captureHTTPClient{}
+	client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+	vars := map[string]any{
+		"file":  graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))},
+		"files": []*graphql.Upload(nil),
+	}
+
+	err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+	require.NoError(t, err)
+
+	_, params, err := mime.ParseMediaType(httpClient.contentType)
+	require.NoError(t, err)
+
+	reader := multipart.NewReader(bytes.NewReader(httpClient.body), params["boundary"])
+	form, err := reader.ReadForm(1 << 20)
+	require.NoError(t, err)
+
+	require.JSONEq(t,
+		`{"query":"mutation { upload }","variables":{"file":null,"files":null},"operationName":"Upload"}`,
+		form.Value["operations"][0],
+	)
+	require.JSONEq(t, `{"0":["variables.file"]}`, form.Value["map"][0])
+	require.Len(t, form.File, 1)
 }
 
 // gqlIDs is a named slice implementing graphql.Marshaler, in the shape gqlgen generates for ID list scalars.
