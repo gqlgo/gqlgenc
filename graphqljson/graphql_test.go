@@ -1365,3 +1365,92 @@ func TestUnmarshalGraphQL_possibleTypesList(t *testing.T) {
 		t.Error(diff)
 	}
 }
+
+// TestUnmarshalData_pointerToSlice verifies that a JSON array is decoded into a pointer to
+// a slice, as encoding/json does.
+func TestUnmarshalData_pointerToSlice(t *testing.T) {
+	t.Parallel()
+
+	type item struct {
+		Name string `graphql:"name"`
+	}
+
+	type query struct {
+		Tags   *[]string   `graphql:"tags"`
+		Items  *[]item     `graphql:"items"`
+		Matrix []*[]string `graphql:"matrix"`
+	}
+
+	tests := []struct {
+		name    string
+		data    string
+		initial query
+		want    query
+	}{
+		{
+			name: "an array is stored behind a new pointer",
+			data: `{"tags":["a","b"],"items":[{"name":"x"}]}`,
+			want: query{Tags: &[]string{"a", "b"}, Items: &[]item{{Name: "x"}}},
+		},
+		{
+			name: "an empty array is an empty slice, not a nil pointer",
+			data: `{"tags":[],"items":[]}`,
+			want: query{Tags: &[]string{}, Items: &[]item{}},
+		},
+		{
+			name: "null is a nil pointer",
+			data: `{"tags":null,"items":null}`,
+			want: query{},
+		},
+		{
+			name:    "null resets a pointer that was set",
+			data:    `{"tags":null}`,
+			initial: query{Tags: &[]string{"old"}},
+			want:    query{},
+		},
+		{
+			name:    "an array replaces the slice a pointer already has",
+			data:    `{"tags":["new"]}`,
+			initial: query{Tags: &[]string{"old", "older"}},
+			want:    query{Tags: &[]string{"new"}},
+		},
+		{
+			name: "every element of a list gets a pointer of its own",
+			data: `{"matrix":[["a"],[],null,["b","c"]]}`,
+			want: query{Matrix: []*[]string{{"a"}, {}, nil, {"b", "c"}}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.initial
+
+			err := graphqljson.UnmarshalData(json.RawMessage(tt.data), &got)
+			require.NoError(t, err)
+
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
+// TestUnmarshalData_arrayIntoPointerToStruct verifies that a JSON array is still rejected
+// by a pointer to anything but a slice, and that the pointer is not allocated.
+func TestUnmarshalData_arrayIntoPointerToStruct(t *testing.T) {
+	t.Parallel()
+
+	type item struct {
+		Name string `graphql:"name"`
+	}
+
+	var got struct {
+		Item *item `graphql:"item"`
+	}
+
+	err := graphqljson.UnmarshalData(json.RawMessage(`{"item":[{"name":"x"}]}`), &got)
+	require.Error(t, err)
+	require.Nil(t, got.Item)
+}

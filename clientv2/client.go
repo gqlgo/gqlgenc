@@ -249,8 +249,8 @@ const (
 //   - multipartFilesGroups: the files extracted from the variables, one group per variable
 //
 // Returns:
-//   - requestBodyKind: MultipartForm when at least one variable holds a file or
-//     a list of files, even when that list has no file; otherwise JSON
+//   - requestBodyKind: MultipartForm when at least one variable holds a file;
+//     otherwise JSON
 //
 // Preconditions:
 //   - multipartFilesGroups was returned by parseMultipartFiles
@@ -355,7 +355,7 @@ func (c *Client) chainInterceptors(interceptors []RequestInterceptor) RequestInt
 //	value                         | kind
 //	graphql.Upload                | Upload
 //	non-nil *graphql.Upload       | Upload
-//	[]*graphql.Upload, also nil   | UploadList
+//	non-nil []*graphql.Upload     | UploadList
 //	anything else                 | JSON
 //
 // A file nested in another value, for example in a struct or in a slice of
@@ -389,6 +389,7 @@ const (
 //
 // Postconditions:
 //   - for Upload the slice holds exactly one non-nil element
+//   - for UploadList the slice is not nil; it may hold no file
 //   - value is unchanged
 func classifyVariable(value any) (variableKind, []*graphql.Upload) {
 	switch item := value.(type) {
@@ -402,6 +403,11 @@ func classifyVariable(value any) (variableKind, []*graphql.Upload) {
 
 		return variableKindUpload, []*graphql.Upload{item}
 	case []*graphql.Upload:
+		// A nil list stays in the variables, to be encoded like any other nil slice.
+		if item == nil {
+			return variableKindJSON, nil
+		}
+
 		return variableKindUploadList, item
 	default:
 		return variableKindJSON, nil
@@ -414,8 +420,8 @@ func classifyVariable(value any) (variableKind, []*graphql.Upload) {
 //   - vars: the variables passed to Post; may be nil
 //
 // Returns:
-//   - []MultipartFilesGroup: one group per variable that is an Upload or an
-//     UploadList, in no particular order
+//   - []MultipartFilesGroup: one group per variable that holds at least one
+//     file, in no particular order
 //   - map[string][]string: the multipart map field, from file index to the
 //     path of the variable the file belongs to
 //   - map[string]any: a copy of vars in which every file is replaced: null for
@@ -426,6 +432,8 @@ func classifyVariable(value any) (variableKind, []*graphql.Upload) {
 //
 // Postconditions:
 //   - vars is unchanged
+//   - the groups are empty exactly when vars holds no file
+//   - a nil upload and a nil list of uploads are left in the returned variables as they are
 //   - the file indexes are 0 to n-1 and each appears once in the groups and
 //     once in the mapping
 func parseMultipartFiles(
@@ -480,6 +488,11 @@ func parseMultipartFiles(
 				})
 
 				i++
+			}
+
+			// A list without a file adds no group, so that the request stays a JSON request.
+			if len(groupFiles) == 0 {
+				continue
 			}
 
 			multipartFilesGroups = append(multipartFilesGroups, MultipartFilesGroup{
