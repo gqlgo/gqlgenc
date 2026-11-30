@@ -2415,6 +2415,187 @@ func TestClientPostResendsUpload(t *testing.T) {
 	})
 }
 
+// productImageInput is an input with a required file, in the shape gqlgen generates.
+type productImageInput struct {
+	Order int            `json:"order"`
+	Image graphql.Upload `json:"image"`
+}
+
+// productInput is an input with files at several depths.
+type productInput struct {
+	Title    string               `json:"title"`
+	Preview  graphql.Upload       `json:"preview"`
+	Manual   *graphql.Upload      `json:"manual,omitempty"`
+	Images   []*productImageInput `json:"images"`
+	Variants map[string]any       `json:"variants,omitempty"`
+}
+
+// multipartFormFields reads the operations and map fields of the multipart request captured by httpClient.
+//
+// Arguments:
+//   - t: the running test
+//   - httpClient: the client that captured the request
+//
+// Returns:
+//   - string: the operations field
+//   - string: the map field
+//
+// Preconditions:
+//   - the captured request is a multipart form with one operations field and one map field
+//
+// Postconditions:
+//   - none
+func multipartFormFields(t *testing.T, httpClient *captureHTTPClient) (string, string) {
+	t.Helper()
+
+	_, params, err := mime.ParseMediaType(httpClient.contentType)
+	require.NoError(t, err)
+
+	form, err := multipart.NewReader(bytes.NewReader(httpClient.body), params["boundary"]).ReadForm(1 << 20)
+	require.NoError(t, err)
+	require.Len(t, form.Value["operations"], 1)
+	require.Len(t, form.Value["map"], 1)
+
+	return form.Value["operations"][0], form.Value["map"][0]
+}
+
+// TestClientPostNestedUpload verifies that a file is found wherever it is in the variables, not
+// only when the variable itself is an upload.
+func TestClientPostNestedUpload(t *testing.T) {
+	t.Parallel()
+
+	upload := func(content string) graphql.Upload {
+		return graphql.Upload{Filename: content + ".txt", File: strings.NewReader(content)}
+	}
+
+	// Each of these is used by one case only: the cases run in parallel and a file is not safe for concurrent use.
+	manual := upload("manual")
+	repeated := upload("repeated")
+
+	tests := []struct {
+		name             string
+		vars             map[string]any
+		wantVariables    string
+		wantMap          string
+		wantFileContents map[string]string
+	}{
+		{
+			name: "a field of an input",
+			vars: map[string]any{
+				"input": productImageInput{Order: 1, Image: upload("image")},
+			},
+			wantVariables:    `{"input":{"order":1,"image":null}}`,
+			wantMap:          `{"0":["variables.input.image"]}`,
+			wantFileContents: map[string]string{"0": "image"},
+		},
+		{
+			name: "fields of inputs in a list",
+			vars: map[string]any{
+				"images": []*productImageInput{
+					{Order: 1, Image: upload("first")},
+					{Order: 2, Image: upload("second")},
+				},
+			},
+			wantVariables: `{"images":[{"order":1,"image":null},{"order":2,"image":null}]}`,
+			wantMap:       `{"0":["variables.images.0.image"],"1":["variables.images.1.image"]}`,
+			wantFileContents: map[string]string{
+				"0": "first",
+				"1": "second",
+			},
+		},
+		{
+			name: "files at several depths of an input",
+			vars: map[string]any{
+				"input": &productInput{
+					Title:   "title",
+					Preview: upload("preview"),
+					Manual:  &manual,
+					Images:  []*productImageInput{{Order: 1, Image: upload("image")}},
+					Variants: map[string]any{
+						"red": productImageInput{Order: 2, Image: upload("red")},
+					},
+				},
+				"title": "title",
+			},
+			wantVariables: `{"input":{"title":"title","preview":null,"manual":null,` +
+				`"images":[{"order":1,"image":null}],"variants":{"red":{"order":2,"image":null}}},"title":"title"}`,
+			wantMap: `{"0":["variables.input.preview"],"1":["variables.input.manual"],` +
+				`"2":["variables.input.images.0.image"],"3":["variables.input.variants.red.image"]}`,
+			wantFileContents: map[string]string{
+				"0": "preview",
+				"1": "manual",
+				"2": "image",
+				"3": "red",
+			},
+		},
+		{
+			name: "a list of upload values",
+			vars: map[string]any{
+				"files": []graphql.Upload{upload("first"), upload("second")},
+			},
+			wantVariables: `{"files":[null,null]}`,
+			wantMap:       `{"0":["variables.files.0"],"1":["variables.files.1"]}`,
+			wantFileContents: map[string]string{
+				"0": "first",
+				"1": "second",
+			},
+		},
+		{
+			name: "a list of lists of uploads, with the same upload twice",
+			vars: map[string]any{
+				"files": [][]*graphql.Upload{{&repeated, nil}, {&repeated}},
+			},
+			wantVariables: `{"files":[[null,null],[null]]}`,
+			wantMap:       `{"0":["variables.files.0.0"],"1":["variables.files.1.0"]}`,
+			wantFileContents: map[string]string{
+				"0": "repeated",
+				"1": "repeated",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpClient := &captureHTTPClient{}
+			client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, tt.vars)
+			require.NoError(t, err)
+
+			operations, mapping := multipartFormFields(t, httpClient)
+			require.JSONEq(t,
+				`{"query":"mutation { upload }","variables":`+tt.wantVariables+`,"operationName":"Upload"}`,
+				operations,
+			)
+			require.JSONEq(t, tt.wantMap, mapping)
+			require.Equal(t, tt.wantFileContents, uploadedFileContents(t, httpClient))
+		})
+	}
+}
+
+// TestClientPostNestedUploadWithoutFile verifies that an input whose uploads hold no file is sent
+// as a JSON request, with null for each of them.
+func TestClientPostNestedUploadWithoutFile(t *testing.T) {
+	t.Parallel()
+
+	httpClient := &captureHTTPClient{}
+	client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+	vars := map[string]any{
+		"input": productInput{Title: "title", Images: []*productImageInput{{Order: 1}}},
+	}
+
+	err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+	require.NoError(t, err)
+	require.Equal(t, "application/json; charset=utf-8", httpClient.contentType)
+	require.JSONEq(t,
+		`{"query":"mutation { upload }","variables":{"input":{"title":"title","preview":null,`+
+			`"images":[{"order":1,"image":null}]}},"operationName":"Upload"}`,
+		string(httpClient.body),
+	)
+}
+
 // gqlIDs is a named slice implementing graphql.Marshaler, in the shape gqlgen generates for ID list scalars.
 type gqlIDs []string
 
