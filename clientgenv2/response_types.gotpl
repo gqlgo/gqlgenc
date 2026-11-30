@@ -1,0 +1,22 @@
+{{- range $name, $element := .Fragment }}
+	{{- with .Description }}
+		{{ . | prefixLines "// " }}
+	{{- end }}
+	type  {{ .Name | go  }} {{ .Type | structDef }}
+
+    {{ genGetters (.Name|go) .Type }}
+    {{ genConversionGetters (.Name|go) .Type .SpreadFragments }}
+{{- end }}
+
+{{- range $name, $element := .StructSources }}
+	type {{ .Name }} {{ .Type | structDef }}
+
+    {{ genGetters .Name .Type }}
+{{- end}}
+
+{{- range $name, $element := .OperationResponse }}
+	type  {{ .Name | go  }} {{ .Type | structDef }}
+
+    {{ genGetters (.Name|go) .Type }}
+{{- end }}
+

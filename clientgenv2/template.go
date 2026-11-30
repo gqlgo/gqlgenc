@@ -14,8 +14,23 @@ import (
 	gqlgencConfig "github.com/gqlgo/gqlgenc/config"
 )
 
-//go:embed template.gotpl
-var template string
+// The template of the generated file, in the order it is written:
+//
+//   - clientHeaderTemplate: the imports, the client and its interface
+//   - responseTypesTemplate: the fragments, the operation responses and the
+//     types nested in them, with their getters
+//   - clientOperationsTemplate: the documents and the method of each operation
+//
+// A part that follows another starts with a trimming action, so that the
+// whitespace between the parts does not reach the output.
+var (
+	//go:embed client_header.gotpl
+	clientHeaderTemplate string
+	//go:embed response_types.gotpl
+	responseTypesTemplate string
+	//go:embed client_operations.gotpl
+	clientOperationsTemplate string
+)
 
 func RenderTemplate(cfg *config.Config, fragments []*Fragment, operations []*Operation, operationResponses []*OperationResponse, structSources []*StructSource, generateCfg *gqlgencConfig.GenerateConfig, client config.PackageConfig) error {
 	genGettersGenerator := &GenGettersGenerator{
@@ -31,7 +46,7 @@ func RenderTemplate(cfg *config.Config, fragments []*Fragment, operations []*Ope
 	err := templates.Render(templates.Options{
 		PackageName: client.Package,
 		Filename:    client.Filename,
-		Template:    template,
+		Template:    clientHeaderTemplate + responseTypesTemplate + clientOperationsTemplate,
 		Data: map[string]any{
 			"Fragment":            fragments,
 			"Operation":           operations,
