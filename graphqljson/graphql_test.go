@@ -1717,3 +1717,62 @@ func TestUnmarshalData_wholeValueErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestUnmarshalData_containerOfAnotherKind verifies that an object or an array
+// is rejected by a Go value that cannot hold it, also when it is empty, and
+// that the Go value keeps what it held.
+func TestUnmarshalData_containerOfAnotherKind(t *testing.T) {
+	t.Parallel()
+
+	type item struct {
+		Name string `graphql:"name"`
+	}
+
+	type query struct {
+		String        string   `graphql:"string"`
+		StringPointer *string  `graphql:"stringPointer"`
+		Int           int      `graphql:"int"`
+		Item          item     `graphql:"item"`
+		ItemPointer   *item    `graphql:"itemPointer"`
+		Strings       []string `graphql:"strings"`
+		Items         []item   `graphql:"items"`
+	}
+
+	tests := []struct {
+		name      string
+		data      string
+		wantError string
+	}{
+		{name: "an empty object for a string", data: `{"string":{}}`, wantError: "cannot unmarshal object into Go value of type string"},
+		{name: "an object for a string", data: `{"string":{"name":"x"}}`, wantError: "cannot unmarshal object into Go value of type string"},
+		{name: "an empty object for a pointer to a string", data: `{"stringPointer":{}}`, wantError: "cannot unmarshal object into Go value of type *string"},
+		{name: "an empty object for an int", data: `{"int":{}}`, wantError: "cannot unmarshal object into Go value of type int"},
+		{name: "an empty object for a slice", data: `{"strings":{}}`, wantError: "cannot unmarshal object into Go value of type []string"},
+		{name: "an empty object for an element of a slice of strings", data: `{"strings":[{}]}`, wantError: "cannot unmarshal object into Go value of type string"},
+		{name: "an empty array for a string", data: `{"string":[]}`, wantError: "cannot unmarshal array into Go value of type string"},
+		{name: "an array for a string", data: `{"string":["x"]}`, wantError: "cannot unmarshal array into Go value of type string"},
+		{name: "an empty array for a pointer to a string", data: `{"stringPointer":[]}`, wantError: "cannot unmarshal array into Go value of type *string"},
+		{name: "an empty array for a struct", data: `{"item":[]}`, wantError: "cannot unmarshal array into Go value of type graphqljson_test.item"},
+		{name: "an empty array for a pointer to a struct", data: `{"itemPointer":[]}`, wantError: "cannot unmarshal array into Go value of type *graphqljson_test.item"},
+		{name: "an empty array for an element of a slice of strings", data: `{"strings":[[]]}`, wantError: "cannot unmarshal array into Go value of type string"},
+		{name: "an empty array for an element of a slice of structs", data: `{"items":[[]]}`, wantError: "cannot unmarshal array into Go value of type graphqljson_test.item"},
+		{name: "an empty array at the top level", data: `[]`, wantError: "cannot unmarshal array into Go value of type graphqljson_test.query"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			old := "old"
+			got := query{String: "old", StringPointer: &old, Int: 1, Strings: []string{"old"}}
+
+			err := graphqljson.UnmarshalData(json.RawMessage(tt.data), &got)
+			require.ErrorContains(t, err, tt.wantError)
+
+			require.Equal(t, "old", got.String)
+			require.Equal(t, &old, got.StringPointer)
+			require.Equal(t, 1, got.Int)
+			require.Nil(t, got.ItemPointer)
+		})
+	}
+}
