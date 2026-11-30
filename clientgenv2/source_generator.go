@@ -576,6 +576,24 @@ func (r *SourceGenerator) Type(typeName string) types.Type {
 	return goType
 }
 
+// responsePackage is the package the generated response types are declared
+// in: the fragments, the operation responses and the types nested in them.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - *types.Package: the package of the client output
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - none
+func (r *SourceGenerator) responsePackage() *types.Package {
+	return r.client.Pkg()
+}
+
 // newFieldResponseField builds the response field for a plain field selection.
 //
 // Arguments:
@@ -621,7 +639,7 @@ func (r *SourceGenerator) newFieldResponseField(selection *ast.Field, typeName s
 	if !fieldsResponseFields.IsBasicType() {
 		responseField.StructTypeName = typeName
 		responseField.structFieldType = func(structType *types.Struct) types.Type {
-			named := types.NewNamed(types.NewTypeName(0, r.client.Pkg(), typeName, nil), structType, nil)
+			named := types.NewNamed(types.NewTypeName(0, r.responsePackage(), typeName, nil), structType, nil)
 
 			return r.binder.CopyModifiersFromAst(selection.Definition.Type, named)
 		}
@@ -667,7 +685,7 @@ func (r *SourceGenerator) fieldBaseType(selection *ast.Field, typeName string, f
 		})
 
 		return types.NewNamed(
-			types.NewTypeName(0, r.client.Pkg(), typeName, nil),
+			types.NewTypeName(0, r.responsePackage(), typeName, nil),
 			structType,
 			nil,
 		)
@@ -730,7 +748,7 @@ func (r *SourceGenerator) fieldTags(alias string, isOptional bool) []string {
 func (r *SourceGenerator) newFragmentSpreadResponseField(selection *ast.FragmentSpread, typeName string) *ResponseField {
 	fieldsResponseFields := r.NewResponseFields(selection.Definition.SelectionSet, NewLayerTypeName(typeName, templates.ToGo(selection.Name)))
 	baseType := types.NewNamed(
-		types.NewTypeName(0, r.client.Pkg(), templates.ToGo(selection.Name), nil),
+		types.NewTypeName(0, r.responsePackage(), templates.ToGo(selection.Name), nil),
 		fieldsResponseFields.StructType(),
 		nil,
 	)
@@ -774,7 +792,7 @@ func (r *SourceGenerator) newInlineFragmentResponseField(selection *ast.InlineFr
 	// if single fields that is also a fragment spread, reuse that fragment
 	if len(fieldsResponseFields) == 1 && fieldsResponseFields[0].IsFragmentSpread {
 		baseType := types.NewNamed(
-			types.NewTypeName(0, r.client.Pkg(), templates.ToGo(fieldsResponseFields[0].Name), nil),
+			types.NewTypeName(0, r.responsePackage(), templates.ToGo(fieldsResponseFields[0].Name), nil),
 			fieldsResponseFields.StructType(),
 			nil,
 		)
@@ -799,7 +817,7 @@ func (r *SourceGenerator) newInlineFragmentResponseField(selection *ast.InlineFr
 		Type: structType,
 	})
 	baseType := types.NewNamed(
-		types.NewTypeName(0, r.client.Pkg(), name, nil),
+		types.NewTypeName(0, r.responsePackage(), name, nil),
 		structType,
 		nil,
 	)

@@ -100,7 +100,7 @@ func (s *Source) Fragments() ([]*Fragment, error) {
 		name := fragment.Name
 		s.sourceGenerator.cfg.Models.Add(
 			name,
-			fmt.Sprintf("%s.%s", s.sourceGenerator.client.Pkg(), templates.ToGo(name)),
+			fmt.Sprintf("%s.%s", s.sourceGenerator.responsePackage(), templates.ToGo(name)),
 		)
 	}
 
@@ -252,7 +252,7 @@ func (s *Source) OperationResponses() ([]*OperationResponse, error) {
 		name := operationResponse.Name
 		s.sourceGenerator.cfg.Models.Add(
 			name,
-			fmt.Sprintf("%s.%s", s.sourceGenerator.client.Pkg(), templates.ToGo(name)),
+			fmt.Sprintf("%s.%s", s.sourceGenerator.responsePackage(), templates.ToGo(name)),
 		)
 	}
 
