@@ -933,7 +933,8 @@ func (d *Decoder) assignScalar(tok json.Token) error {
 //   - tok: the delimiter just read
 //
 // Returns:
-//   - error: non-nil for a delimiter other than {, }, [, or ]
+//   - error: non-nil for a delimiter other than {, }, [, or ], and for an object
+//     or array that a value on top of the stacks cannot hold
 //
 // Preconditions:
 //   - none
@@ -944,8 +945,18 @@ func (d *Decoder) assignScalar(tok json.Token) error {
 func (d *Decoder) handleDelim(tok json.Delim) error {
 	switch tok {
 	case '{':
+		err := d.checkContainerTargets(containerKindObject)
+		if err != nil {
+			return err
+		}
+
 		d.openObject()
 	case '[':
+		err := d.checkContainerTargets(containerKindArray)
+		if err != nil {
+			return err
+		}
+
 		d.openArray()
 	case '}', ']':
 		// End of object or array.
@@ -957,6 +968,61 @@ func (d *Decoder) handleDelim(tok json.Delim) error {
 		d.popContainer()
 	default:
 		return errors.New("unexpected delimiter in JSON input")
+	}
+
+	return nil
+}
+
+// checkContainerTargets checks that every value on top of the stacks can hold
+// the object or array about to be opened: a struct for an object, a slice for
+// an array, each also behind pointers.
+//
+// The fields and elements would reveal the mismatch as well, but an empty
+// object or array has none.
+//
+// Arguments:
+//   - kind: containerKindObject or containerKindArray
+//
+// Returns:
+//   - error: non-nil if a valid value on top of a stack is of another kind
+//
+// Preconditions:
+//   - the tokenizer just returned the opening delimiter of kind
+//
+// Postconditions:
+//   - the stacks are unchanged
+//   - invalid values, of stacks that do not have the field, are not checked
+func (d *Decoder) checkContainerTargets(kind containerKind) error {
+	var (
+		wantKind reflect.Kind
+		jsonName string
+	)
+
+	switch kind {
+	case containerKindObject:
+		wantKind, jsonName = reflect.Struct, "object"
+	case containerKindArray:
+		wantKind, jsonName = reflect.Slice, "array"
+	case containerKindNone:
+		panic("no container is being opened")
+	default:
+		panic(fmt.Sprintf("unknown container kind %d", kind))
+	}
+
+	for i := range d.stacks {
+		v := d.stacks[i].top()
+		if !v.IsValid() {
+			continue
+		}
+
+		targetType := v.Type()
+		for targetType.Kind() == reflect.Pointer {
+			targetType = targetType.Elem()
+		}
+
+		if targetType.Kind() != wantKind {
+			return fmt.Errorf("cannot unmarshal %s into Go value of type %s", jsonName, v.Type())
+		}
 	}
 
 	return nil
