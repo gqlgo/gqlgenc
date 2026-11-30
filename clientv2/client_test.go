@@ -2282,6 +2282,139 @@ func TestClientPostMultipartNilUploadList(t *testing.T) {
 	require.Len(t, form.File, 1)
 }
 
+// uploadedFileContents reads the file parts of the multipart request captured by httpClient.
+//
+// Arguments:
+//   - t: the running test
+//   - httpClient: the client that captured the request
+//
+// Returns:
+//   - map[string]string: the content of each file part, keyed by its form name
+//
+// Preconditions:
+//   - the captured request is a multipart form
+//
+// Postconditions:
+//   - none
+func uploadedFileContents(t *testing.T, httpClient *captureHTTPClient) map[string]string {
+	t.Helper()
+
+	_, params, err := mime.ParseMediaType(httpClient.contentType)
+	require.NoError(t, err)
+
+	form, err := multipart.NewReader(bytes.NewReader(httpClient.body), params["boundary"]).ReadForm(1 << 20)
+	require.NoError(t, err)
+
+	fileContents := map[string]string{}
+
+	for formName, fileHeaders := range form.File {
+		require.Len(t, fileHeaders, 1)
+
+		file, err := fileHeaders[0].Open()
+		require.NoError(t, err)
+
+		content, err := io.ReadAll(file)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+
+		fileContents[formName] = string(content)
+	}
+
+	return fileContents
+}
+
+// unseekableFile is an upload file whose Seek always fails, like a stream wrapped to satisfy io.ReadSeeker.
+type unseekableFile struct {
+	io.Reader
+}
+
+func (unseekableFile) Seek(int64, int) (int64, error) {
+	return 0, errors.New("seek is not supported")
+}
+
+// TestClientPostResendsUpload verifies that Post leaves an upload where it found it, so that
+// sending the same variables again sends the same file instead of an empty one.
+func TestClientPostResendsUpload(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the same upload is sent twice", func(t *testing.T) {
+		t.Parallel()
+
+		httpClient := &captureHTTPClient{}
+		client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+		vars := map[string]any{
+			"file": graphql.Upload{Filename: "file.txt", File: strings.NewReader("AAA")},
+		}
+
+		for range 2 {
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{"0": "AAA"}, uploadedFileContents(t, httpClient))
+		}
+	})
+
+	t.Run("the same list of uploads is sent twice", func(t *testing.T) {
+		t.Parallel()
+
+		httpClient := &captureHTTPClient{}
+		client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+		vars := map[string]any{
+			"files": []*graphql.Upload{
+				{Filename: "a.txt", File: strings.NewReader("AAA")},
+				{Filename: "b.txt", File: strings.NewReader("BBB")},
+			},
+		}
+
+		for range 2 {
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{"0": "AAA", "1": "BBB"}, uploadedFileContents(t, httpClient))
+		}
+	})
+
+	t.Run("an upload read part of the way is sent from there and left there", func(t *testing.T) {
+		t.Parallel()
+
+		httpClient := &captureHTTPClient{}
+		client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+		file := strings.NewReader("ABC")
+		_, err := file.Seek(1, io.SeekStart)
+		require.NoError(t, err)
+
+		vars := map[string]any{
+			"file": graphql.Upload{Filename: "file.txt", File: file},
+		}
+
+		for range 2 {
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{"0": "BC"}, uploadedFileContents(t, httpClient))
+
+			offset, err := file.Seek(0, io.SeekCurrent)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), offset)
+		}
+	})
+
+	t.Run("an upload that cannot seek is still sent", func(t *testing.T) {
+		t.Parallel()
+
+		httpClient := &captureHTTPClient{}
+		client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+		vars := map[string]any{
+			"file": graphql.Upload{Filename: "file.txt", File: unseekableFile{Reader: strings.NewReader("AAA")}},
+		}
+
+		err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{"0": "AAA"}, uploadedFileContents(t, httpClient))
+	})
+}
+
 // gqlIDs is a named slice implementing graphql.Marshaler, in the shape gqlgen generates for ID list scalars.
 type gqlIDs []string
 
