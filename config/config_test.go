@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
@@ -399,6 +400,51 @@ func (f responseFromFile) load(t *testing.T) []byte {
 	require.NoError(t, err)
 
 	return content
+}
+
+// TestLoadConfig_response verifies how the response output is read and checked.
+func TestLoadConfig_response(t *testing.T) {
+	t.Parallel()
+
+	t.Run("not set", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := LoadConfig("testdata/cfg/glob.yml")
+		require.NoError(t, err)
+		require.False(t, cfg.Response.IsDefined())
+	})
+
+	t.Run("set", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := LoadConfig("testdata/cfg/response.yml")
+		require.NoError(t, err)
+		require.True(t, cfg.Response.IsDefined())
+		require.Equal(t, "domain", cfg.Response.Package)
+		require.True(t, filepath.IsAbs(cfg.Response.Filename))
+		require.Equal(t, "response_gen.go", filepath.Base(cfg.Response.Filename))
+	})
+
+	t.Run("the file of the client", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := LoadConfig("testdata/cfg/response_same_as_client.yml")
+		require.EqualError(t, err, "config.response: filename is the same as client.filename; leave response out to write one file")
+	})
+
+	t.Run("the file of the models", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := LoadConfig("testdata/cfg/response_same_as_model.yml")
+		require.EqualError(t, err, "config.response: filename is the same as model.filename")
+	})
+
+	t.Run("not a go file", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := LoadConfig("testdata/cfg/response_not_go.yml")
+		require.ErrorContains(t, err, "config.response: ")
+	})
 }
 
 // TestGenerateConfig_ShouldGenerateGetters verifies that the field getters are generated

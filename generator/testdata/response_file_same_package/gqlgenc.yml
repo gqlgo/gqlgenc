@@ -1,0 +1,15 @@
+model:
+  filename: ./actual/models_gen.go
+  package: generated
+client:
+  filename: ./actual/client_gen.go
+  package: generated
+response:
+  filename: ./actual/response_gen.go
+  package: generated
+schema:
+  - ./schemas/*.graphql
+query:
+  - "./queries/*.graphql"
+generate:
+  clientV2: true

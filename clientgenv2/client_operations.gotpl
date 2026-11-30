@@ -5,7 +5,7 @@
 		{{- with $model.Description }}
 			{{ . | prefixLines "// " }}
 		{{- end }}
-		func (c *Client) {{ $model.Name|go }} (ctx context.Context{{- range $arg := .Args }}, {{ $arg.Variable | goPrivate }} {{ $arg.Type | ref }} {{- end }}, interceptors ...clientv2.RequestInterceptor) (*{{ $model.ResponseStructName | go }}, error) {
+		func (c *Client) {{ $model.Name|go }} (ctx context.Context{{- range $arg := .Args }}, {{ $arg.Variable | goPrivate }} {{ $arg.Type | ref }} {{- end }}, interceptors ...clientv2.RequestInterceptor) (*{{ $model.ResponseStructName | go | responseType }}, error) {
 			vars := map[string]any{
 			{{- range $args := .VariableDefinitions}}
 				{{- if not $args.DefaultValue }}
@@ -22,7 +22,7 @@
 				{{- end }}
 			{{- end }}
 
-			var res {{ $model.ResponseStructName | go }}
+			var res {{ $model.ResponseStructName | go | responseType }}
 			if err := c.Client.Post(ctx, "{{ $model.Name }}", {{ $model.Name|go }}Document, &res, vars, interceptors...); err != nil {
 				if c.Client.ParseDataWhenErrors {
 					return &res, err

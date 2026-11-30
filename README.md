@@ -154,6 +154,42 @@ query:
   - "./query/*.graphql"
 ```
 
+### Response types in another file or package
+
+`response:` writes the fragments, the operation responses and the types nested
+in them to a file of their own. `client.filename` then holds the client, its
+methods and the query documents only.
+
+```yaml
+client:
+  package: client
+  filename: ./client/client_gen.go
+response: # optional
+  package: domain
+  filename: ./domain/response_gen.go
+autobind:
+  - github.com/example/project/domain
+schema:
+  - "schema/**/*.graphql"
+query:
+  - "./query/*.graphql"
+```
+
+Use it when code in another package has to take a generated type and cannot
+import the client package, for example a `domain` package that the client
+already imports through `autobind`. With the response types written into
+`domain`, a constructor there takes `*OrderFragment` directly, and the client
+returns `*domain.GetOrder`.
+
+- Without `response:` everything is written to `client.filename`, as before.
+- The package may be the client package; the types are then only moved to
+  another file.
+- The package must not import the client package, because the client imports
+  it for the response types. gqlgenc reports the chain of imports.
+- The package must not already declare a type with the name of a response
+  type. gqlgenc reports the names instead of renaming them: rename the
+  fragment or the operation, or the declaration.
+
 ### With gqlgen
 
 Do this when creating a server and client for Go.

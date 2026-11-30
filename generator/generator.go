@@ -249,7 +249,10 @@ func Generate(ctx context.Context, cfg *config.Config) (err error) {
 		}
 	}
 
-	clientGen := api.AddPlugin(clientgenv2.New(queryDocument, operationQueryDocuments, cfg.Client, cfg.Generate))
+	clientPlugin := clientgenv2.New(queryDocument, operationQueryDocuments, cfg.Client, cfg.Generate)
+	clientPlugin.Response = cfg.Response
+
+	clientGen := api.AddPlugin(clientPlugin)
 
 	var plugins []plugin.Plugin
 
@@ -297,7 +300,7 @@ func Generate(ctx context.Context, cfg *config.Config) (err error) {
 //   - cfg: the config being generated; its GQLConfig.Packages may be nil
 //
 // Returns:
-//   - []*outputBackup: one entry per defined output, in client then model order
+//   - []*outputBackup: one entry per defined output, in client, response, model order
 //   - error: non-nil when a backup cannot be created. Outputs already moved
 //     aside are put back, and no backup path is left behind
 //
@@ -310,7 +313,7 @@ func Generate(ctx context.Context, cfg *config.Config) (err error) {
 //     the file that run left at the output path is deleted
 //   - otherwise a defined output that existed now exists only at its backup path
 func backupOutputs(cfg *config.Config) ([]*outputBackup, error) {
-	pkgs := []gqlgenconfig.PackageConfig{cfg.Client, cfg.Model}
+	pkgs := []gqlgenconfig.PackageConfig{cfg.Client, cfg.Response, cfg.Model}
 	backups := make([]*outputBackup, 0, len(pkgs))
 
 	for _, pkg := range pkgs {

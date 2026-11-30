@@ -78,11 +78,14 @@ func (s *Suite) TestGenerator_withTestData() {
 			s.Require().NotEmpty(actualFiles, "no actual files found")
 
 			// verify that generated code compiles
-			pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes}, "./"+actual)
+			// the outputs of a fixture may be in more than one package below actual
+			pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes}, "./"+actual+"/...")
 			s.Require().NoError(err)
-			s.Require().Len(pkgs, 1)
+			s.Require().NotEmpty(pkgs)
 			// コンパイルできない出力は -update でも expected に書き込まない
-			s.Require().Empty(pkgs[0].Errors)
+			for _, pkg := range pkgs {
+				s.Require().Empty(pkg.Errors, pkg.PkgPath)
+			}
 
 			// rewrite the expected files from the generated output when -update is given
 			if *update {

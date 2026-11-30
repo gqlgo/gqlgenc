@@ -1,0 +1,16 @@
+model:
+  filename: ./actual/domain/models_gen.go
+  package: domain
+client:
+  filename: ./actual/client/client_gen.go
+  package: client
+response:
+  filename: ./actual/domain/response_gen.go
+  package: domain
+schema:
+  - ./schemas/*.graphql
+query:
+  - "./queries/*.graphql"
+generate:
+  clientV2: true
+  clientInterfaceName: "GraphQLClient"

@@ -30,10 +30,14 @@ type Config struct {
 	Model          config.PackageConfig `yaml:"model,omitempty"`
 	AutoBind       []string             `yaml:"autobind"`
 	Client         config.PackageConfig `yaml:"client,omitempty"`
-	Federation     config.PackageConfig `yaml:"federation,omitempty"`
-	Models         config.TypeMap       `yaml:"models,omitempty"`
-	Endpoint       *EndPointConfig      `yaml:"endpoint,omitempty"`
-	Generate       *GenerateConfig      `yaml:"generate,omitempty"`
+	// Response is where the response types are written: the fragments, the
+	// operation responses and the types nested in them. When it is not set
+	// they are written to the client output.
+	Response   config.PackageConfig `yaml:"response,omitempty"`
+	Federation config.PackageConfig `yaml:"federation,omitempty"`
+	Models     config.TypeMap       `yaml:"models,omitempty"`
+	Endpoint   *EndPointConfig      `yaml:"endpoint,omitempty"`
+	Generate   *GenerateConfig      `yaml:"generate,omitempty"`
 
 	Query []string `yaml:"query"`
 
@@ -177,6 +181,11 @@ func LoadConfig(filename string) (*Config, error) {
 	err = cfg.Client.Check()
 	if err != nil {
 		return nil, fmt.Errorf("config.exec: %w", err)
+	}
+
+	err = cfg.checkResponse()
+	if err != nil {
+		return nil, err
 	}
 
 	return cfg, nil
@@ -347,6 +356,49 @@ func (c *Config) loadLocalSchema() (*ast.Schema, error) {
 	}
 
 	return schema, nil
+}
+
+// checkResponse checks the response output, when one is configured.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - error: non-nil if the response output is incomplete, or is the file of
+//     the client or of the models
+//
+// Preconditions:
+//   - c.Client has been checked
+//
+// Postconditions:
+//   - when c.Response is defined, its filename is absolute and its package is set
+func (c *Config) checkResponse() error {
+	if !c.Response.IsDefined() {
+		return nil
+	}
+
+	err := c.Response.Check()
+	if err != nil {
+		return fmt.Errorf("config.response: %w", err)
+	}
+
+	if c.Response.Filename == c.Client.Filename {
+		return errors.New("config.response: filename is the same as client.filename; leave response out to write one file")
+	}
+
+	if c.Model.IsDefined() {
+		// Model is checked by gqlgen later, so its filename may still be relative.
+		modelFilename, err := filepath.Abs(c.Model.Filename)
+		if err != nil {
+			return fmt.Errorf("config.response: %w", err)
+		}
+
+		if c.Response.Filename == modelFilename {
+			return errors.New("config.response: filename is the same as model.filename")
+		}
+	}
+
+	return nil
 }
 
 // checkSchemaSource verifies that exactly one of schema and endpoint is set.

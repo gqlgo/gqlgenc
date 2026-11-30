@@ -1,0 +1,8 @@
+schema:
+  - testdata/cfg/glob/**/*.graphql
+client:
+  filename: ./generated/client_gen.go
+  package: generated
+response:
+  filename: ./generated/client_gen.go
+  package: generated
