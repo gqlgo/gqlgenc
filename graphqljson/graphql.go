@@ -842,16 +842,17 @@ func (d *Decoder) openObject() {
 //   - the tokenizer just returned '['
 //
 // Postconditions:
+//   - nil pointers to a slice on top of the stacks are allocated
 //   - slices on top of the stacks are reset to empty
 func (d *Decoder) openArray() {
 	d.pushContainer(containerKindArray)
 
 	for i := range d.stacks {
 		v := d.stacks[i].top()
-		// TODO: Confirm this is needed, write a test case.
-		// if v.Kind() == reflect.Pointer && v.IsNil() {
-		//	v.Set(reflect.New(v.Type().Elem())) // v = new(T).
-		//}
+		// A pointer to anything but a slice stays nil: an array cannot be stored in it.
+		if v.Kind() == reflect.Pointer && v.IsNil() && v.CanSet() && v.Type().Elem().Kind() == reflect.Slice {
+			v.Set(reflect.New(v.Type().Elem())) // v = new([]T).
+		}
 
 		// Reset slice to empty (in case it had non-zero initial value).
 		if v.Kind() == reflect.Pointer {
