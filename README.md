@@ -81,6 +81,7 @@ generate:
   onlyUsedModels: true # Optional: Only generate used models
   includeDescriptionsInQuery: false # Optional: Keep the descriptions written in query files in the query sent to the server (default: false)
   enableGetters: true # Optional: Generate a nil-safe getter for every field of the fragment and response types (default: true)
+  getterPointerReturn: named # Optional: Which getters return a pointer to the field: "named" (default) or "generated"
   enableClientJsonOmitemptyTag: true # Optional: Controls whether the "omitempty" option is added to JSON tags (default: true)
   enableModelJsonOmitemptyTag: true # Optional: Overrides enableClientJsonOmitemptyTag for generated models; needs model:
   enableModelJsonOmitzeroTag: false # Optional: Overrides enableClientJsonOmitzeroTag for generated models; needs model:
@@ -312,6 +313,23 @@ name := res.GetUser().GetProfile().GetName()
 
 These getters are a large part of the generated code. Set `generate.enableGetters: false` to leave them out.
 The getters that convert a type to the type of a fragment it spreads (`GetUserFragment()`) are generated either way.
+
+By default, the getter of a field whose Go type is a named type returns a pointer to the field, also for an enum, an ID or a bound scalar, so the caller has to dereference it.
+Set `generate.getterPointerReturn: generated` to return a pointer only for a generated struct, the only types with getters to chain, and the value for every other type:
+
+```go
+// getterPointerReturn: named (default)
+func (t *User) GetStatus() *Status
+func (t *User) GetCreatedAt() *time.Time
+func (t *User) GetProfile() *User_Profile
+
+// getterPointerReturn: generated
+func (t *User) GetStatus() Status
+func (t *User) GetCreatedAt() time.Time
+func (t *User) GetProfile() *User_Profile
+```
+
+A nullable field is a pointer in both cases, and so is a non-null object field unless `structFieldsAlwaysPointers` is false.
 
 ### Subscription
 

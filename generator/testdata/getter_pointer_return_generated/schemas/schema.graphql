@@ -1,0 +1,28 @@
+scalar Time
+
+enum Status {
+    ACTIVE
+    SUSPENDED
+}
+
+type Query {
+    user(id: ID!): User!
+}
+
+type User {
+    id: ID!
+    name: String!
+    status: Status!
+    previousStatus: Status
+    statuses: [Status!]!
+    createdAt: Time!
+    deletedAt: Time
+    profile: Profile!
+    backupProfile: Profile
+    friends: [User!]!
+}
+
+type Profile {
+    bio: String
+    updatedAt: Time!
+}

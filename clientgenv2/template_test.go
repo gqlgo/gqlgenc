@@ -89,6 +89,61 @@ func TestReturnTypeName(t *testing.T) {
 	}
 }
 
+// TestReturnTypeName_pointerOnlyForGeneratedStructs verifies which named types a
+// getter returns as a pointer under each setting of getterPointerReturn.
+func TestReturnTypeName_pointerOnlyForGeneratedStructs(t *testing.T) {
+	t.Parallel()
+
+	responsePackage := types.NewPackage("example.com/app/generated", "generated")
+	otherPackage := types.NewPackage("example.com/app/domain", "domain")
+	emptyStruct := types.NewStruct(nil, nil)
+
+	generatedStruct := types.NewNamed(types.NewTypeName(0, responsePackage, "User", nil), emptyStruct, nil)
+	generatedEnum := types.NewNamed(types.NewTypeName(0, responsePackage, "Status", nil), types.Typ[types.String], nil)
+	boundStruct := types.NewNamed(types.NewTypeName(0, otherPackage, "Money", nil), emptyStruct, nil)
+	boundString := types.NewNamed(types.NewTypeName(0, otherPackage, "ID", nil), types.Typ[types.String], nil)
+
+	tests := []struct {
+		name          string
+		input         types.Type
+		wantNamed     string
+		wantGenerated string
+	}{
+		{name: "a generated struct", input: generatedStruct, wantNamed: "*User", wantGenerated: "*User"},
+		{name: "an enum of the response package", input: generatedEnum, wantNamed: "*Status", wantGenerated: "Status"},
+		{name: "a struct of another package", input: boundStruct, wantNamed: "*domain.Money", wantGenerated: "domain.Money"},
+		{name: "a string type of another package", input: boundString, wantNamed: "*domain.ID", wantGenerated: "domain.ID"},
+		{name: "a pointer to a generated struct", input: types.NewPointer(generatedStruct), wantNamed: "*User", wantGenerated: "*User"},
+		{name: "a pointer to an enum", input: types.NewPointer(generatedEnum), wantNamed: "*Status", wantGenerated: "*Status"},
+		{name: "a slice of generated structs", input: types.NewSlice(generatedStruct), wantNamed: "[]User", wantGenerated: "[]User"},
+		{name: "a basic type", input: types.Typ[types.String], wantNamed: "string", wantGenerated: "string"},
+	}
+
+	namedGenerator := &GenGettersGenerator{
+		ClientPackageName:   responsePackage.Name(),
+		ResponsePackagePath: responsePackage.Path(),
+	}
+	generatedGenerator := &GenGettersGenerator{
+		ClientPackageName:              responsePackage.Name(),
+		ResponsePackagePath:            responsePackage.Path(),
+		PointerOnlyForGeneratedStructs: true,
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			gotNamed, err := namedGenerator.returnTypeName(test.input, false)
+			require.NoError(t, err)
+			require.Equal(t, test.wantNamed, gotNamed)
+
+			gotGenerated, err := generatedGenerator.returnTypeName(test.input, false)
+			require.NoError(t, err)
+			require.Equal(t, test.wantGenerated, gotGenerated)
+		})
+	}
+}
+
 // TestStructDef tests that struct tags are rendered as raw string literals.
 func TestStructDef(t *testing.T) {
 	t.Parallel()

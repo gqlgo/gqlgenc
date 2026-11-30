@@ -1,0 +1,29 @@
+fragment ProfileFields on Profile {
+    bio
+    updatedAt
+}
+
+query GetUser($id: ID!) {
+    user(id: $id) {
+        id
+        name
+        status
+        previousStatus
+        statuses
+        createdAt
+        deletedAt
+        profile {
+            bio
+            updatedAt
+        }
+        backupProfile {
+            ...ProfileFields
+        }
+        friends {
+            id
+            profile {
+                ...ProfileFields
+            }
+        }
+    }
+}

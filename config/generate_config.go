@@ -1,5 +1,20 @@
 package config
 
+import "fmt"
+
+// GetterPointerReturn selects the fields whose getter returns a pointer to the field.
+type GetterPointerReturn string
+
+const (
+	// GetterPointerReturnNamed returns a pointer for every field whose type is a
+	// named type: generated structs, but also enums, IDs and bound scalars.
+	GetterPointerReturnNamed GetterPointerReturn = "named"
+	// GetterPointerReturnGenerated returns a pointer only for a field whose type
+	// is a generated struct, the only types with getters to chain. A field of
+	// any other named type is returned by value.
+	GetterPointerReturnGenerated GetterPointerReturn = "generated"
+)
+
 type GenerateConfig struct {
 	Prefix        *NamingConfig `yaml:"prefix,omitempty"`
 	Suffix        *NamingConfig `yaml:"suffix,omitempty"`
@@ -35,6 +50,27 @@ type GenerateConfig struct {
 	// field of the fragment and response types. Nil means true. The getters that
 	// convert to the type of a spread fragment are generated either way.
 	EnableGetters *bool `yaml:"enableGetters,omitempty"`
+	// GetterPointerReturn selects the fields whose getter returns a pointer to
+	// the field instead of its value. Empty means GetterPointerReturnNamed.
+	GetterPointerReturn GetterPointerReturn `yaml:"getterPointerReturn,omitempty"`
+}
+
+// ShouldReturnPointerOnlyForGeneratedStructs reports whether a getter returns
+// a pointer to the field only when the type of the field is a generated struct.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - bool: true only when getterPointerReturn is "generated"
+//
+// Preconditions:
+//   - none; c may be nil
+//
+// Postconditions:
+//   - a nil config and an unset option give false
+func (c *GenerateConfig) ShouldReturnPointerOnlyForGeneratedStructs() bool {
+	return c != nil && c.GetterPointerReturn == GetterPointerReturnGenerated
 }
 
 // ShouldGenerateGetters reports whether a nil-safe getter is generated for
@@ -93,6 +129,28 @@ func (c *GenerateConfig) GetClientInterfaceName() *string {
 	return c.ClientInterfaceName
 }
 
+// check reports an option with a value gqlgenc does not know.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - error: non-nil if getterPointerReturn is neither "named" nor "generated"
+//
+// Preconditions:
+//   - applyDefaults has run
+//
+// Postconditions:
+//   - c is not changed
+func (c *GenerateConfig) check() error {
+	switch c.GetterPointerReturn {
+	case GetterPointerReturnNamed, GetterPointerReturnGenerated:
+		return nil
+	default:
+		return fmt.Errorf("generate.getterPointerReturn: unknown value %q; use %q or %q", c.GetterPointerReturn, GetterPointerReturnNamed, GetterPointerReturnGenerated)
+	}
+}
+
 // applyDefaults fills the unset boolean options with their defaults.
 //
 // Arguments:
@@ -109,8 +167,13 @@ func (c *GenerateConfig) GetClientInterfaceName() *string {
 //     EnableClientJsonOmitemptyTag to true, and EnableClientJsonOmitzeroTag to false
 //   - EnableModelJsonOmitemptyTag and EnableModelJsonOmitzeroTag stay nil so they
 //     fall back to the client settings when the gqlgen config is built
+//   - GetterPointerReturn defaults to GetterPointerReturnNamed
 //   - options that were already set are left unchanged
 func (c *GenerateConfig) applyDefaults() {
+	if c.GetterPointerReturn == "" {
+		c.GetterPointerReturn = GetterPointerReturnNamed
+	}
+
 	if c.StructFieldsAlwaysPointers == nil {
 		c.StructFieldsAlwaysPointers = boolPointer(true)
 	}

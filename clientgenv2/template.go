@@ -88,17 +88,17 @@ func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Oper
 	}
 
 	if !response.IsDefined() {
-		return renderFile(cfg, client, client.Pkg(), strings.Join([]string{clientHeaderTemplate, responseTypesTemplate, clientOperationsTemplate}, ""), fragments, data)
+		return renderFile(cfg, client, client.Pkg(), strings.Join([]string{clientHeaderTemplate, responseTypesTemplate, clientOperationsTemplate}, ""), fragments, generateCfg.ShouldReturnPointerOnlyForGeneratedStructs(), data)
 	}
 
 	// Before the client: the client imports the package of the response types,
 	// which may not exist until this file is written.
-	err := renderFile(cfg, response, response.Pkg(), responseTypesTemplate, fragments, data)
+	err := renderFile(cfg, response, response.Pkg(), responseTypesTemplate, fragments, generateCfg.ShouldReturnPointerOnlyForGeneratedStructs(), data)
 	if err != nil {
 		return err
 	}
 
-	return renderFile(cfg, client, response.Pkg(), strings.Join([]string{clientHeaderTemplate, clientOperationsTemplate}, ""), fragments, data)
+	return renderFile(cfg, client, response.Pkg(), strings.Join([]string{clientHeaderTemplate, clientOperationsTemplate}, ""), fragments, generateCfg.ShouldReturnPointerOnlyForGeneratedStructs(), data)
 }
 
 // renderFile writes one generated file.
@@ -109,6 +109,8 @@ func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Oper
 //   - responsePackage: the package the response types are declared in
 //   - fileTemplate: the template of the file
 //   - fragments: every fragment, for the conversion getters
+//   - pointerOnlyForGeneratedStructs: whether a getter returns a pointer only
+//     for a field whose type is a generated struct
 //   - data: the data of the template
 //
 // Returns:
@@ -120,9 +122,11 @@ func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Oper
 // Postconditions:
 //   - a response type is written with the name of its package when output is
 //     in another package
-func renderFile(cfg *config.Config, output config.PackageConfig, responsePackage *types.Package, fileTemplate string, fragments []*Fragment, data map[string]any) error {
+func renderFile(cfg *config.Config, output config.PackageConfig, responsePackage *types.Package, fileTemplate string, fragments []*Fragment, pointerOnlyForGeneratedStructs bool, data map[string]any) error {
 	genGettersGenerator := &GenGettersGenerator{
-		ClientPackageName: responsePackage.Name(),
+		ClientPackageName:              responsePackage.Name(),
+		ResponsePackagePath:            responsePackage.Path(),
+		PointerOnlyForGeneratedStructs: pointerOnlyForGeneratedStructs,
 	}
 
 	// structDef spells field types with gqlgen's ref, not LookupType, because ref also writes interface{} as any.
@@ -213,6 +217,13 @@ func structDef(t types.Type, lookupType func(types.Type) string) string {
 
 type GenGettersGenerator struct {
 	ClientPackageName string
+	// ResponsePackagePath is the import path of the package the generated
+	// response types are declared in.
+	ResponsePackagePath string
+	// PointerOnlyForGeneratedStructs makes a getter return a pointer to the field
+	// only when the type of the field is a generated struct. When false, every
+	// field of a named type is returned as a pointer.
+	PointerOnlyForGeneratedStructs bool
 }
 
 func (g *GenGettersGenerator) GenFunc() func(name string, p types.Type) (string, error) {
@@ -239,7 +250,7 @@ func (g *GenGettersGenerator) GenFunc() func(name string, p types.Type) (string,
 			buf.WriteString("if t == nil {\n t = &" + name + "{}\n}\n")
 
 			pointerOrNot := ""
-			if _, ok := field.Type().(*types.Named); ok {
+			if named, ok := field.Type().(*types.Named); ok && g.returnsPointer(named) {
 				pointerOrNot = "&"
 			}
 
@@ -632,8 +643,8 @@ func fieldByName(st *types.Struct, name string) *types.Var {
 //   - none
 //
 // Postconditions:
-//   - a named type at the top level is returned as a pointer so that getters
-//     can be chained without nil checks
+//   - a named type at the top level is returned as a pointer when
+//     g.returnsPointer says so, so that getters can be chained without nil checks
 func (g *GenGettersGenerator) returnTypeName(t types.Type, nested bool) (string, error) {
 	switch it := t.(type) {
 	case *types.Basic:
@@ -668,7 +679,7 @@ func (g *GenGettersGenerator) returnTypeName(t types.Type, nested bool) (string,
 			}
 		}
 
-		if nested {
+		if nested || !g.returnsPointer(it) {
 			return name, nil
 		}
 
@@ -692,6 +703,36 @@ func (g *GenGettersGenerator) returnTypeName(t types.Type, nested bool) (string,
 	default:
 		return "", fmt.Errorf("unsupported type %s (%T) in getter return type", t, t)
 	}
+}
+
+// returnsPointer reports whether the getter of a field of a named type returns
+// a pointer to the field instead of its value.
+//
+// Arguments:
+//   - named: the type of the field
+//
+// Returns:
+//   - bool: true for every named type by default; with
+//     g.PointerOnlyForGeneratedStructs, true only for a struct declared in the
+//     package of the response types
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - none
+func (g *GenGettersGenerator) returnsPointer(named *types.Named) bool {
+	if !g.PointerOnlyForGeneratedStructs {
+		return true
+	}
+
+	if _, ok := named.Underlying().(*types.Struct); !ok {
+		return false
+	}
+
+	pkg := named.Obj().Pkg()
+
+	return pkg != nil && pkg.Path() == g.ResponsePackagePath
 }
 
 // typeName extracts the short type name from a types.Type.
