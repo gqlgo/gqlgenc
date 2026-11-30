@@ -182,16 +182,27 @@ func (er *ErrorResponse) Error() string {
 	return string(content)
 }
 
+// MultipartFile is a file of a multipart request.
+//
+// Deprecated: the client no longer uses this type. Files are found while the
+// request is encoded.
 type MultipartFile struct {
 	File  graphql.Upload
 	Index int
 }
 
+// MultipartFilesGroup is the files of one variable.
+//
+// Deprecated: the client no longer uses this type. Files are found while the
+// request is encoded.
 type MultipartFilesGroup struct {
 	Files      []MultipartFile
 	IsMultiple bool
 }
 
+// FormField is a field of a multipart form.
+//
+// Deprecated: the client no longer uses this type.
 type FormField struct {
 	Name  string
 	Value any
@@ -199,17 +210,17 @@ type FormField struct {
 
 // Post support send multipart form with files https://gqlgen.com/reference/file-upload/ https://github.com/jaydenseric/graphql-multipart-request-spec
 func (c *Client) Post(ctx context.Context, operationName, query string, respData any, vars map[string]any, interceptors ...RequestInterceptor) error {
-	multipartFilesGroups, mapping, vars := parseMultipartFiles(vars)
-
 	r := &Request{
-		Query:         query,
-		Variables:     vars,
+		Query: query,
+		// A copy: the caller may reuse its map, for example to retry the
+		// request, and a request interceptor may change the variables.
+		Variables:     maps.Clone(vars),
 		OperationName: operationName,
 	}
 
 	gqlInfo := NewGQLRequestInfo(r)
 
-	body, headers, err := c.requestBody(ctx, r, multipartFilesGroups, mapping)
+	body, headers, err := c.requestBody(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -242,36 +253,39 @@ const (
 	requestBodyKindMultipartForm
 )
 
-// requestBodyKindOf decides the encoding of a request body from the variables
-// that hold files.
+// requestBodyKindOf decides the encoding of a request body from the files of
+// the request.
 //
 // Arguments:
-//   - multipartFilesGroups: the files extracted from the variables, one group per variable
+//   - encodedUploads: the files found while encoding the request
 //
 // Returns:
-//   - requestBodyKind: MultipartForm when at least one variable holds a file;
+//   - requestBodyKind: MultipartForm when the request holds at least one file;
 //     otherwise JSON
 //
 // Preconditions:
-//   - multipartFilesGroups was returned by parseMultipartFiles
+//   - none
 //
 // Postconditions:
 //   - none
-func requestBodyKindOf(multipartFilesGroups []MultipartFilesGroup) requestBodyKind {
-	if len(multipartFilesGroups) > 0 {
+func requestBodyKindOf(encodedUploads []encodedUpload) requestBodyKind {
+	if len(encodedUploads) > 0 {
 		return requestBodyKindMultipartForm
 	}
 
 	return requestBodyKindJSON
 }
 
-// requestBody encodes the request as a multipart form when files are attached, otherwise as JSON.
+// requestBody encodes the request as a multipart form when it holds files, otherwise as JSON.
+//
+// A file is a graphql.Upload whose File is not nil. It is found wherever it is
+// in the variables: as a variable, or in a struct, a list or a map, at any
+// depth, behind a pointer or not. In the operation every graphql.Upload is
+// null, as the GraphQL multipart request spec asks.
 //
 // Arguments:
 //   - ctx: passed to the encoder
 //   - r: the request to send
-//   - multipartFilesGroups: the files extracted from the variables
-//   - mapping: the multipart map field, from file index to variable path
 //
 // Returns:
 //   - io.Reader: the encoded body
@@ -279,32 +293,25 @@ func requestBodyKindOf(multipartFilesGroups []MultipartFilesGroup) requestBodyKi
 //   - error: non-nil if the request cannot be encoded
 //
 // Preconditions:
-//   - r.Variables no longer contains the files listed in multipartFilesGroups
+//   - none
 //
 // Postconditions:
-//   - none
-func (c *Client) requestBody(ctx context.Context, r *Request, multipartFilesGroups []MultipartFilesGroup, mapping map[string][]string) (io.Reader, http.Header, error) {
+//   - r and the files are unchanged; a file is left at the offset it had
+func (c *Client) requestBody(ctx context.Context, r *Request) (io.Reader, http.Header, error) {
+	encoder := &Encoder{NilSliceAsEmptyArray: c.EncodeNilSliceAsEmptyArray}
+
+	operations, encodedUploads, err := encoder.encodeWithUploads(ctx, r)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode: %w", err)
+	}
+
 	headers := http.Header{}
 
-	switch bodyKind := requestBodyKindOf(multipartFilesGroups); bodyKind {
+	switch bodyKind := requestBodyKindOf(encodedUploads); bodyKind {
 	case requestBodyKindMultipartForm:
 		body := new(bytes.Buffer)
 
-		contentType, err := c.prepareMultipartFormBody(
-			ctx,
-			body,
-			[]FormField{
-				{
-					Name:  "operations",
-					Value: r,
-				},
-				{
-					Name:  "map",
-					Value: mapping,
-				},
-			},
-			multipartFilesGroups,
-		)
+		contentType, err := c.writeMultipartForm(ctx, body, operations, encodedUploads)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to prepare form body: %w", err)
 		}
@@ -313,15 +320,10 @@ func (c *Client) requestBody(ctx context.Context, r *Request, multipartFilesGrou
 
 		return body, headers, nil
 	case requestBodyKindJSON:
-		requestBody, err := c.marshalJSON(ctx, r)
-		if err != nil {
-			return nil, nil, fmt.Errorf("encode: %w", err)
-		}
-
 		headers.Set("Content-Type", "application/json; charset=utf-8")
 		headers.Set("Accept", "application/json; charset=utf-8")
 
-		return bytes.NewBuffer(requestBody), headers, nil
+		return bytes.NewBuffer(operations), headers, nil
 	default:
 		panic(fmt.Sprintf("unknown request body kind %d", bodyKind))
 	}
@@ -349,201 +351,64 @@ func (c *Client) chainInterceptors(interceptors []RequestInterceptor) RequestInt
 	return ChainInterceptor(all...)
 }
 
-// variableKind is how one variable of a request is sent. It is decided by the
-// Go type of the value alone:
-//
-//	value                         | kind
-//	graphql.Upload                | Upload
-//	non-nil *graphql.Upload       | Upload
-//	non-nil []*graphql.Upload     | UploadList
-//	anything else                 | JSON
-//
-// A file nested in another value, for example in a struct or in a slice of
-// another type, is not found: its variable is JSON.
-type variableKind int
-
-const (
-	// variableKindJSON means the value is encoded into the operation as it is.
-	variableKindJSON variableKind = iota + 1
-	// variableKindUpload means the value is one file: the variable is null in
-	// the operation and the file is a part of the multipart form.
-	variableKindUpload
-	// variableKindUploadList means the value is a list of files: the variable
-	// is a list of placeholders in the operation, null for a nil element, and
-	// every other element is a part of the multipart form.
-	variableKindUploadList
-)
-
-// classifyVariable decides how a variable is sent.
+// writeMultipartForm writes a request as the GraphQL multipart request spec
+// defines it: the operations field, the map field, then one part per file.
 //
 // Arguments:
-//   - value: the value of the variable
+//   - ctx: passed to the encoder
+//   - buffer: receives the form
+//   - operations: the encoded request, with null in place of every file
+//   - encodedUploads: the files of the request and their places in operations
 //
 // Returns:
-//   - variableKind: see the table on variableKind
-//   - []*graphql.Upload: the file for Upload, the elements for UploadList,
-//     nil for JSON
+//   - string: the Content-Type of the form, with its boundary
+//   - error: non-nil if a field or a file cannot be written
 //
 // Preconditions:
-//   - none
+//   - the File of every upload is not nil
 //
 // Postconditions:
-//   - for Upload the slice holds exactly one non-nil element
-//   - for UploadList the slice is not nil; it may hold no file
-//   - value is unchanged
-func classifyVariable(value any) (variableKind, []*graphql.Upload) {
-	switch item := value.(type) {
-	case graphql.Upload:
-		return variableKindUpload, []*graphql.Upload{&item}
-	case *graphql.Upload:
-		// A nil file is sent as null, like any other nil variable.
-		if item == nil {
-			return variableKindJSON, nil
-		}
-
-		return variableKindUpload, []*graphql.Upload{item}
-	case []*graphql.Upload:
-		// A nil list stays in the variables, to be encoded like any other nil slice.
-		if item == nil {
-			return variableKindJSON, nil
-		}
-
-		return variableKindUploadList, item
-	default:
-		return variableKindJSON, nil
-	}
-}
-
-// parseMultipartFiles takes the files out of the variables.
-//
-// Arguments:
-//   - vars: the variables passed to Post; may be nil
-//
-// Returns:
-//   - []MultipartFilesGroup: one group per variable that holds at least one
-//     file, in no particular order
-//   - map[string][]string: the multipart map field, from file index to the
-//     path of the variable the file belongs to
-//   - map[string]any: a copy of vars in which every file is replaced: null for
-//     an Upload, a list of placeholders for an UploadList
-//
-// Preconditions:
-//   - none
-//
-// Postconditions:
-//   - vars is unchanged
-//   - the groups are empty exactly when vars holds no file
-//   - a nil upload and a nil list of uploads are left in the returned variables as they are
-//   - the file indexes are 0 to n-1 and each appears once in the groups and
-//     once in the mapping
-func parseMultipartFiles(
-	vars map[string]any,
-) ([]MultipartFilesGroup, map[string][]string, map[string]any) {
-	// Work on a copy: the caller may reuse its map, for example when a
-	// request interceptor retries the request.
-	vars = maps.Clone(vars)
-
-	var (
-		multipartFilesGroups []MultipartFilesGroup
-		mapping              = map[string][]string{}
-		i                    = 0
-	)
-
-	for k, v := range vars {
-		switch kind, uploads := classifyVariable(v); kind {
-		case variableKindJSON:
-		case variableKindUpload:
-			vars[k] = nil
-			mapping[strconv.Itoa(i)] = []string{fmt.Sprintf("variables.%s", k)}
-
-			multipartFilesGroups = append(multipartFilesGroups, MultipartFilesGroup{
-				Files: []MultipartFile{
-					{
-						Index: i,
-						File:  *uploads[0],
-					},
-				},
-			})
-
-			i++
-		case variableKindUploadList:
-			// Placeholders for the files; nil elements stay null in the operations body.
-			placeholders := make([]any, len(uploads))
-			vars[k] = placeholders
-
-			groupFiles := make([]MultipartFile, 0, len(uploads))
-
-			for uploadIndex, upload := range uploads {
-				if upload == nil {
-					continue
-				}
-
-				placeholders[uploadIndex] = struct{}{}
-
-				mapping[strconv.Itoa(i)] = []string{fmt.Sprintf("variables.%s.%d", k, uploadIndex)}
-
-				groupFiles = append(groupFiles, MultipartFile{
-					Index: i,
-					File:  *upload,
-				})
-
-				i++
-			}
-
-			// A list without a file adds no group, so that the request stays a JSON request.
-			if len(groupFiles) == 0 {
-				continue
-			}
-
-			multipartFilesGroups = append(multipartFilesGroups, MultipartFilesGroup{
-				Files:      groupFiles,
-				IsMultiple: true,
-			})
-		default:
-			panic(fmt.Sprintf("unknown variable kind %d", kind))
-		}
-	}
-
-	return multipartFilesGroups, mapping, vars
-}
-
-// prepareMultipartFormBody writes the multipart request body into buffer and
-// returns its Content-Type. Form fields are encoded with the client encoder so
-// that they follow the same rules as a JSON request body.
-func (c *Client) prepareMultipartFormBody(
-	ctx context.Context, buffer *bytes.Buffer, formFields []FormField, files []MultipartFilesGroup,
+//   - the part of the file at index i of encodedUploads is named i, and the map
+//     field maps i to the path of that file
+//   - a file is left at the offset it had
+func (c *Client) writeMultipartForm(
+	ctx context.Context, buffer *bytes.Buffer, operations []byte, encodedUploads []encodedUpload,
 ) (string, error) {
 	writer := multipart.NewWriter(buffer)
 
-	// form fields
-	for _, field := range formFields {
-		fieldBody, err := c.marshalJSON(ctx, field.Value)
+	err := writer.WriteField("operations", string(operations))
+	if err != nil {
+		return "", fmt.Errorf("write operations: %w", err)
+	}
+
+	uploadPathsByPartName := make(map[string][]string, len(encodedUploads))
+	for uploadIndex, encodedUpload := range encodedUploads {
+		uploadPathsByPartName[strconv.Itoa(uploadIndex)] = []string{encodedUpload.Path}
+	}
+
+	fileMap, err := c.marshalJSON(ctx, uploadPathsByPartName)
+	if err != nil {
+		return "", fmt.Errorf("encode map: %w", err)
+	}
+
+	err = writer.WriteField("map", string(fileMap))
+	if err != nil {
+		return "", fmt.Errorf("write map: %w", err)
+	}
+
+	for uploadIndex, encodedUpload := range encodedUploads {
+		part, err := writer.CreateFormFile(strconv.Itoa(uploadIndex), encodedUpload.Upload.Filename)
 		if err != nil {
-			return "", fmt.Errorf("encode %s: %w", field.Name, err)
+			return "", fmt.Errorf("form file %w", err)
 		}
 
-		err = writer.WriteField(field.Name, string(fieldBody))
+		err = copyUploadFile(part, encodedUpload.Upload.File)
 		if err != nil {
-			return "", fmt.Errorf("write %s: %w", field.Name, err)
+			return "", fmt.Errorf("copy file %w", err)
 		}
 	}
 
-	// files
-	for _, filesGroup := range files {
-		for _, file := range filesGroup.Files {
-			part, err := writer.CreateFormFile(strconv.Itoa(file.Index), file.File.Filename)
-			if err != nil {
-				return "", fmt.Errorf("form file %w", err)
-			}
-
-			err = copyUploadFile(part, file.File.File)
-			if err != nil {
-				return "", fmt.Errorf("copy file %w", err)
-			}
-		}
-	}
-
-	err := writer.Close()
+	err = writer.Close()
 	if err != nil {
 		return "", fmt.Errorf("writer close %w", err)
 	}
