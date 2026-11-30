@@ -4,19 +4,25 @@
 	{{- end }}
 	type  {{ .Name | go  }} {{ .Type | structDef }}
 
+    {{- if $.GenerateGetters }}
     {{ genGetters (.Name|go) .Type }}
+    {{- end }}
     {{ genConversionGetters (.Name|go) .Type .SpreadFragments }}
 {{- end }}
 
 {{- range $name, $element := .StructSources }}
 	type {{ .Name }} {{ .Type | structDef }}
 
+    {{- if $.GenerateGetters }}
     {{ genGetters .Name .Type }}
+    {{- end }}
 {{- end}}
 
 {{- range $name, $element := .OperationResponse }}
 	type  {{ .Name | go  }} {{ .Type | structDef }}
 
+    {{- if $.GenerateGetters }}
     {{ genGetters (.Name|go) .Type }}
+    {{- end }}
 {{- end }}
 

@@ -400,3 +400,28 @@ func (f responseFromFile) load(t *testing.T) []byte {
 
 	return content
 }
+
+// TestGenerateConfig_ShouldGenerateGetters verifies that the field getters are generated
+// unless enableGetters is set to false.
+func TestGenerateConfig_ShouldGenerateGetters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		generateConfig *GenerateConfig
+		want           bool
+	}{
+		{name: "a nil config generates getters", generateConfig: nil, want: true},
+		{name: "an unset option generates getters", generateConfig: &GenerateConfig{}, want: true},
+		{name: "true generates getters", generateConfig: &GenerateConfig{EnableGetters: boolPointer(true)}, want: true},
+		{name: "false does not generate getters", generateConfig: &GenerateConfig{EnableGetters: boolPointer(false)}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tt.want, tt.generateConfig.ShouldGenerateGetters())
+		})
+	}
+}

@@ -31,6 +31,28 @@ type GenerateConfig struct {
 	// servers that predate descriptions on executable definitions reject them as
 	// a syntax error.
 	IncludeDescriptionsInQuery bool `yaml:"includeDescriptionsInQuery,omitempty"`
+	// EnableGetters controls whether a nil-safe getter is generated for every
+	// field of the fragment and response types. Nil means true. The getters that
+	// convert to the type of a spread fragment are generated either way.
+	EnableGetters *bool `yaml:"enableGetters,omitempty"`
+}
+
+// ShouldGenerateGetters reports whether a nil-safe getter is generated for
+// every field of the fragment and response types.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - bool: false only when enableGetters is set to false
+//
+// Preconditions:
+//   - none; c may be nil
+//
+// Postconditions:
+//   - a nil config and an unset option give true
+func (c *GenerateConfig) ShouldGenerateGetters() bool {
+	return c == nil || c.EnableGetters == nil || *c.EnableGetters
 }
 
 // ShouldIncludeDescriptionsInQuery reports whether the query sent to the server

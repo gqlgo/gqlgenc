@@ -46,12 +46,13 @@ func RenderTemplate(cfg *config.Config, fragments []*Fragment, operations []*Ope
 	err := templates.Render(templates.Options{
 		PackageName: client.Package,
 		Filename:    client.Filename,
-		Template:    clientHeaderTemplate + responseTypesTemplate + clientOperationsTemplate,
+		Template:    strings.Join([]string{clientHeaderTemplate, responseTypesTemplate, clientOperationsTemplate}, ""),
 		Data: map[string]any{
 			"Fragment":            fragments,
 			"Operation":           operations,
 			"OperationResponse":   operationResponses,
 			"GenerateClient":      generateCfg.ShouldGenerateClient(),
+			"GenerateGetters":     generateCfg.ShouldGenerateGetters(),
 			"StructSources":       structSources,
 			"ClientInterfaceName": generateCfg.GetClientInterfaceName(),
 		},
