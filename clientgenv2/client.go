@@ -21,6 +21,10 @@ type Plugin struct {
 	operationQueryDocuments []*ast.QueryDocument
 	Client                  config.PackageConfig
 	GenerateConfig          *gqlgencConfig.GenerateConfig
+
+	// Response is where the response types are written. When it is not
+	// defined they are written to the client output.
+	Response config.PackageConfig
 }
 
 func New(queryDocument *ast.QueryDocument, operationQueryDocuments []*ast.QueryDocument, client config.PackageConfig, generateConfig *gqlgencConfig.GenerateConfig) *Plugin {
@@ -77,6 +81,7 @@ func (p *Plugin) MutateConfig(cfg *config.Config) error {
 	// テンプレートと情報ソースを元にコード生成
 	// Generate code from template and document source
 	sourceGenerator := NewSourceGenerator(cfg, p.Client, p.GenerateConfig)
+	sourceGenerator.response = p.Response
 	source := NewSource(cfg.Schema, queryDocument, sourceGenerator, p.GenerateConfig)
 
 	fragments, err := source.Fragments()
@@ -94,7 +99,14 @@ func (p *Plugin) MutateConfig(cfg *config.Config) error {
 		return fmt.Errorf("generating operation failed: %w", err)
 	}
 
-	err = RenderTemplate(cfg, fragments, operations, operationResponses, source.ResponseSubTypes(), p.GenerateConfig, p.Client)
+	if p.Response.IsDefined() {
+		err = checkResponseOutput(cfg, p.Client, p.Response, responseTypeNames(fragments, operationResponses, source.ResponseSubTypes()))
+		if err != nil {
+			return err
+		}
+	}
+
+	err = renderOutputs(cfg, fragments, operations, operationResponses, source.ResponseSubTypes(), p.GenerateConfig, p.Client, p.Response)
 	if err != nil {
 		return fmt.Errorf("template failed: %w", err)
 	}

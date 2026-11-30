@@ -1,0 +1,44 @@
+type Query {
+  order(id: ID!): Order
+  node(id: ID!): Node
+}
+
+type Mutation {
+  updateOrder(input: UpdateOrderInput!): Order!
+}
+
+interface Node {
+  id: ID!
+}
+
+enum CurrencyCode {
+  JPY
+  USD
+}
+
+input UpdateOrderInput {
+  id: ID!
+  currencyCode: CurrencyCode
+}
+
+type Money {
+  amount: Int!
+  currencyCode: CurrencyCode!
+}
+
+type Customer implements Node {
+  id: ID!
+  name: String!
+}
+
+type LineItem {
+  title: String!
+  price: Money!
+}
+
+type Order implements Node {
+  id: ID!
+  subtotal: Money!
+  customer: Customer
+  lineItems: [LineItem!]!
+}

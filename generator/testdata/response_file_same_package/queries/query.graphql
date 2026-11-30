@@ -1,0 +1,47 @@
+fragment MoneyFragment on Money {
+  amount
+  currencyCode
+}
+
+fragment OrderCalculatedFragment on Order {
+  id
+  subtotal {
+    ...MoneyFragment
+  }
+  lineItems {
+    title
+    price {
+      ...MoneyFragment
+    }
+  }
+}
+
+query GetOrder($id: ID!) {
+  order(id: $id) {
+    ...OrderCalculatedFragment
+    customer {
+      id
+      name
+    }
+  }
+}
+
+query GetNode($id: ID!) {
+  node(id: $id) {
+    id
+    ... on Order {
+      subtotal {
+        ...MoneyFragment
+      }
+    }
+    ... on Customer {
+      name
+    }
+  }
+}
+
+mutation UpdateOrder($input: UpdateOrderInput!) {
+  updateOrder(input: $input) {
+    ...OrderCalculatedFragment
+  }
+}

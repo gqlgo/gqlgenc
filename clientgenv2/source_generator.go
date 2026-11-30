@@ -288,9 +288,12 @@ type StructSource struct {
 }
 
 type SourceGenerator struct {
-	cfg            *config.Config
-	binder         *config.Binder
-	client         config.PackageConfig
+	cfg    *config.Config
+	binder *config.Binder
+	client config.PackageConfig
+	// response is the output of the response types; not defined when they are
+	// written to the client output.
+	response       config.PackageConfig
 	generateConfig *gqlgencConfig.GenerateConfig
 	StructSources  []*StructSource
 
@@ -583,7 +586,8 @@ func (r *SourceGenerator) Type(typeName string) types.Type {
 //   - none
 //
 // Returns:
-//   - *types.Package: the package of the client output
+//   - *types.Package: the package of the response output when one is
+//     configured, otherwise the package of the client output
 //
 // Preconditions:
 //   - none
@@ -591,6 +595,10 @@ func (r *SourceGenerator) Type(typeName string) types.Type {
 // Postconditions:
 //   - none
 func (r *SourceGenerator) responsePackage() *types.Package {
+	if r.response.IsDefined() {
+		return r.response.Pkg()
+	}
+
 	return r.client.Pkg()
 }
 

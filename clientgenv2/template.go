@@ -32,41 +32,127 @@ var (
 	clientOperationsTemplate string
 )
 
+// RenderTemplate writes the client and the response types to the client output.
+//
+// Arguments:
+//   - cfg: the gqlgen config; its packages resolve the imports of the output
+//   - fragments, operations, operationResponses, structSources: what to render
+//   - generateCfg: the generate section of the gqlgenc config
+//   - client: the client output
+//
+// Returns:
+//   - error: non-nil if the file cannot be rendered or written
+//
+// Preconditions:
+//   - generateCfg is not nil
+//
+// Postconditions:
+//   - client.Filename holds the client and the response types
 func RenderTemplate(cfg *config.Config, fragments []*Fragment, operations []*Operation, operationResponses []*OperationResponse, structSources []*StructSource, generateCfg *gqlgencConfig.GenerateConfig, client config.PackageConfig) error {
+	return renderOutputs(cfg, fragments, operations, operationResponses, structSources, generateCfg, client, config.PackageConfig{})
+}
+
+// renderOutputs writes the client and the response types: to the client
+// output, or the response types to an output of their own.
+//
+// Arguments:
+//   - cfg: the gqlgen config; its packages resolve the imports of the outputs
+//   - fragments, operations, operationResponses, structSources: what to render
+//   - generateCfg: the generate section of the gqlgenc config
+//   - client: the client output
+//   - response: the output of the response types; not defined to write them
+//     to the client output
+//
+// Returns:
+//   - error: non-nil if a file cannot be rendered or written
+//
+// Preconditions:
+//   - generateCfg is not nil
+//   - the response types were built for the package of response when it is
+//     defined, otherwise for the package of client
+//
+// Postconditions:
+//   - when response is defined, response.Filename holds the response types and
+//     client.Filename holds the client, which refers to them through an import
+//     when the packages differ
+//   - otherwise client.Filename holds both
+func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Operation, operationResponses []*OperationResponse, structSources []*StructSource, generateCfg *gqlgencConfig.GenerateConfig, client, response config.PackageConfig) error {
+	data := map[string]any{
+		"Fragment":            fragments,
+		"Operation":           operations,
+		"OperationResponse":   operationResponses,
+		"GenerateClient":      generateCfg.ShouldGenerateClient(),
+		"StructSources":       structSources,
+		"ClientInterfaceName": generateCfg.GetClientInterfaceName(),
+	}
+
+	if !response.IsDefined() {
+		return renderFile(cfg, client, client.Pkg(), clientHeaderTemplate+responseTypesTemplate+clientOperationsTemplate, fragments, data)
+	}
+
+	// Before the client: the client imports the package of the response types,
+	// which may not exist until this file is written.
+	err := renderFile(cfg, response, response.Pkg(), responseTypesTemplate, fragments, data)
+	if err != nil {
+		return err
+	}
+
+	return renderFile(cfg, client, response.Pkg(), clientHeaderTemplate+clientOperationsTemplate, fragments, data)
+}
+
+// renderFile writes one generated file.
+//
+// Arguments:
+//   - cfg: the gqlgen config; its packages resolve the imports of the file
+//   - output: the file and its package
+//   - responsePackage: the package the response types are declared in
+//   - fileTemplate: the template of the file
+//   - fragments: every fragment, for the conversion getters
+//   - data: the data of the template
+//
+// Returns:
+//   - error: non-nil if the file cannot be rendered or written
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - a response type is written with the name of its package when output is
+//     in another package
+func renderFile(cfg *config.Config, output config.PackageConfig, responsePackage *types.Package, fileTemplate string, fragments []*Fragment, data map[string]any) error {
 	genGettersGenerator := &GenGettersGenerator{
-		ClientPackageName: client.Package,
+		ClientPackageName: responsePackage.Name(),
 	}
 
 	// structDef spells field types with gqlgen's ref, not LookupType, because ref also writes interface{} as any.
 	ref, ok := templates.Funcs()["ref"].(func(types.Type) string)
 	if !ok {
-		return fmt.Errorf("%s generating failed: gqlgen's ref template func has an unexpected type", client.Filename)
+		return fmt.Errorf("%s generating failed: gqlgen's ref template func has an unexpected type", output.Filename)
 	}
 
 	err := templates.Render(templates.Options{
-		PackageName: client.Package,
-		Filename:    client.Filename,
-		Template:    clientHeaderTemplate + responseTypesTemplate + clientOperationsTemplate,
-		Data: map[string]any{
-			"Fragment":            fragments,
-			"Operation":           operations,
-			"OperationResponse":   operationResponses,
-			"GenerateClient":      generateCfg.ShouldGenerateClient(),
-			"StructSources":       structSources,
-			"ClientInterfaceName": generateCfg.GetClientInterfaceName(),
-		},
-		Packages:   cfg.Packages,
-		PackageDoc: "// Code generated by github.com/gqlgo/gqlgenc, DO NOT EDIT.\n",
+		PackageName: output.Package,
+		Filename:    output.Filename,
+		Template:    fileTemplate,
+		Data:        data,
+		Packages:    cfg.Packages,
+		PackageDoc:  "// Code generated by github.com/gqlgo/gqlgenc, DO NOT EDIT.\n",
 		Funcs: map[string]any{
 			"genGetters":           genGettersGenerator.GenFunc(),
 			"genConversionGetters": genGettersGenerator.ConversionGettersFunc(fragments),
 			"structDef": func(t types.Type) string {
 				return structDef(t, ref)
 			},
+			// responseType spells the response type called name as the file being
+			// rendered has to: with the name of its package when the file is in
+			// another one.
+			"responseType": func(name string) string {
+				return ref(types.NewNamed(types.NewTypeName(0, responsePackage, name, nil), types.NewStruct(nil, nil), nil))
+			},
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("%s generating failed: %w", client.Filename, err)
+		return fmt.Errorf("%s generating failed: %w", output.Filename, err)
 	}
 
 	return nil
