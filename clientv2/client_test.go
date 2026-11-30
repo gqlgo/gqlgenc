@@ -555,6 +555,82 @@ func Test_prepareMultipartFormBody(t *testing.T) {
 	})
 }
 
+// TestClassifyVariable goes through every row of the table on variableKind.
+func TestClassifyVariable(t *testing.T) {
+	t.Parallel()
+
+	upload := graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))}
+
+	var nilUpload *graphql.Upload
+
+	type inputWithUpload struct {
+		Image graphql.Upload `json:"image"`
+	}
+
+	tests := []struct {
+		name        string
+		value       any
+		want        variableKind
+		wantUploads int
+	}{
+		{name: "an Upload is one file", value: upload, want: variableKindUpload, wantUploads: 1},
+		{name: "a pointer to an Upload is one file", value: &upload, want: variableKindUpload, wantUploads: 1},
+		{name: "a nil pointer to an Upload is JSON", value: nilUpload, want: variableKindJSON},
+		{name: "a list of Upload pointers is a list of files", value: []*graphql.Upload{&upload, nil}, want: variableKindUploadList, wantUploads: 2},
+		{name: "an empty list of Upload pointers is a list of files", value: []*graphql.Upload{}, want: variableKindUploadList},
+		{name: "a nil list of Upload pointers is JSON", value: []*graphql.Upload(nil), want: variableKindJSON},
+		{name: "nil is JSON", value: nil, want: variableKindJSON},
+		{name: "a scalar is JSON", value: "val", want: variableKindJSON},
+		{name: "a list of Upload values is not found", value: []graphql.Upload{upload}, want: variableKindJSON},
+		{name: "an Upload in a struct is not found", value: inputWithUpload{Image: upload}, want: variableKindJSON},
+		{name: "an Upload in a list of structs is not found", value: []*inputWithUpload{{Image: upload}}, want: variableKindJSON},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			kind, uploads := classifyVariable(tt.value)
+
+			require.Equal(t, tt.want, kind)
+			require.Len(t, uploads, tt.wantUploads)
+		})
+	}
+}
+
+// TestRequestBodyKindOf verifies that a variable holding files makes the body a
+// multipart form, even when its list has no file.
+func TestRequestBodyKindOf(t *testing.T) {
+	t.Parallel()
+
+	upload := graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))}
+
+	tests := []struct {
+		name string
+		vars map[string]any
+		want requestBodyKind
+	}{
+		{name: "no variables", vars: nil, want: requestBodyKindJSON},
+		{name: "no file", vars: map[string]any{"field": "val"}, want: requestBodyKindJSON},
+		{name: "a nil file", vars: map[string]any{"file": (*graphql.Upload)(nil)}, want: requestBodyKindJSON},
+		{name: "one file", vars: map[string]any{"field": "val", "file": upload}, want: requestBodyKindMultipartForm},
+		{name: "a list of files", vars: map[string]any{"files": []*graphql.Upload{&upload}}, want: requestBodyKindMultipartForm},
+		{name: "a list without a file", vars: map[string]any{"files": []*graphql.Upload{nil}}, want: requestBodyKindJSON},
+		{name: "an empty list of files", vars: map[string]any{"files": []*graphql.Upload{}}, want: requestBodyKindJSON},
+		{name: "a nil list of files", vars: map[string]any{"files": []*graphql.Upload(nil)}, want: requestBodyKindJSON},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			multipartFilesGroups, _, _ := parseMultipartFiles(tt.vars)
+
+			require.Equal(t, tt.want, requestBodyKindOf(multipartFilesGroups))
+		})
+	}
+}
+
 func Test_parseMultipartFiles(t *testing.T) {
 	t.Parallel()
 
