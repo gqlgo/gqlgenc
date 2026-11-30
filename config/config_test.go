@@ -471,3 +471,50 @@ func TestGenerateConfig_ShouldGenerateGetters(t *testing.T) {
 		})
 	}
 }
+
+// TestGenerateConfig_getterPointerReturn verifies the default of getterPointerReturn,
+// the values it accepts, and that an unknown value is an error.
+func TestGenerateConfig_getterPointerReturn(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name                        string
+		getterPointerReturn         GetterPointerReturn
+		want                        GetterPointerReturn
+		wantOnlyForGeneratedStructs bool
+		wantErr                     string
+	}{
+		{name: "unset is named", getterPointerReturn: "", want: GetterPointerReturnNamed},
+		{name: "named", getterPointerReturn: GetterPointerReturnNamed, want: GetterPointerReturnNamed},
+		{name: "generated", getterPointerReturn: GetterPointerReturnGenerated, want: GetterPointerReturnGenerated, wantOnlyForGeneratedStructs: true},
+		{name: "an unknown value is an error", getterPointerReturn: "struct", wantErr: `generate.getterPointerReturn: unknown value "struct"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			generateConfig := &GenerateConfig{GetterPointerReturn: tt.getterPointerReturn}
+			generateConfig.applyDefaults()
+
+			err := generateConfig.check()
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, generateConfig.GetterPointerReturn)
+			require.Equal(t, tt.wantOnlyForGeneratedStructs, generateConfig.ShouldReturnPointerOnlyForGeneratedStructs())
+		})
+	}
+
+	t.Run("a nil config returns a pointer for every named type", func(t *testing.T) {
+		t.Parallel()
+
+		var generateConfig *GenerateConfig
+
+		require.False(t, generateConfig.ShouldReturnPointerOnlyForGeneratedStructs())
+	})
+}

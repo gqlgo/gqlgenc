@@ -176,6 +176,11 @@ func LoadConfig(filename string) (*Config, error) {
 
 	cfg.Generate.applyDefaults()
 
+	err = cfg.Generate.check()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg.GQLConfig = cfg.newGQLConfig(sources)
 
 	err = cfg.Client.Check()
