@@ -83,6 +83,10 @@ type Decoder struct {
 	// a single JSON value into multiple GraphQL fragments or embedded structs, so
 	// we keep track of them all.
 	stacks []valueStack
+
+	// How the value for each type met so far is read, so that a type is
+	// classified once per Decoder.
+	valueReadings map[reflect.Type]valueReading
 }
 
 // containerKind is the kind of JSON value the decoder is in the middle of.
@@ -277,36 +281,15 @@ func (d *Decoder) decode() error {
 	// The loop invariant is that the top of each stack
 	// is where we try to unmarshal the next JSON value we see.
 	for len(d.stacks) > 0 {
-		tok, err := d.readToken()
+		tok, err := d.readNext()
 		if err != nil {
 			return err
-		}
-
-		switch {
-		// Are we inside an object and seeing next key (rather than end of object)?
-		case d.containerKind() == containerKindObject && tok != json.Delim('}'):
-			key, ok := tok.(string)
-			if !ok {
-				return errors.New("unexpected non-key in JSON input")
-			}
-
-			tok, err = d.decodeObjectKey(key)
-			if err != nil {
-				return err
-			}
-
-		// Are we inside an array and seeing next value (rather than end of array)?
-		case d.containerKind() == containerKindArray && tok != json.Delim(']'):
-			err = d.pushArrayElement()
-			if err != nil {
-				return err
-			}
 		}
 
 		switch tok := tok.(type) {
 		case nil: // Handle null values correctly.
 			d.assignNull()
-		case string, json.Number, bool, json.RawMessage, map[string]any:
+		case string, json.Number, bool, json.RawMessage, map[string]any, []any:
 			err = d.assignScalar(tok)
 			if err != nil {
 				return err
@@ -322,6 +305,62 @@ func (d *Decoder) decode() error {
 	}
 
 	return nil
+}
+
+// readNext reads what comes next in the container the decoder is in: the
+// value of the next key or the next element, with its target pushed onto the
+// stacks, or the delimiter that closes the container.
+//
+// Arguments:
+//   - none
+//
+// Returns:
+//   - json.Token: a whole value or the first token of a value, see readValue;
+//     or the closing delimiter of the container
+//   - error: non-nil if the input ends, is malformed, or has no target
+//
+// Preconditions:
+//   - d.stacks is not empty
+//
+// Postconditions:
+//   - for a value, the top of every stack is where the value is stored, or an
+//     invalid value
+//   - for a closing delimiter, the stacks are unchanged
+func (d *Decoder) readNext() (json.Token, error) {
+	switch kind := d.containerKind(); kind {
+	case containerKindNone:
+		return d.readValue(d.stacks[0].top())
+	case containerKindObject:
+		tok, err := d.readToken()
+		if err != nil {
+			return nil, err
+		}
+
+		if tok == json.Delim('}') {
+			return tok, nil
+		}
+
+		key, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("unexpected non-key in JSON input")
+		}
+
+		return d.decodeObjectKey(key)
+	case containerKindArray:
+		// Looked ahead, so that an element read whole is not opened as a token.
+		if !d.jsonDecoder.More() {
+			return d.readToken()
+		}
+
+		element, err := d.pushArrayElement()
+		if err != nil {
+			return nil, err
+		}
+
+		return d.readValue(element)
+	default:
+		panic(fmt.Sprintf("unknown container kind %d", kind))
+	}
 }
 
 // readToken reads the next JSON token.
@@ -379,8 +418,9 @@ func wrapReadError(err error) error {
 //   - key: the object key just read
 //
 // Returns:
-//   - json.Token: the value of the key; a whole value for json.RawMessage and map[string]any
-//     fields, and for a key only inline fragments ruled out by __typename have
+//   - json.Token: the value of the key as readValue returns it for the matching
+//     field; a whole value for a key only inline fragments ruled out by
+//     __typename have
 //   - error: non-nil if no stack has a matching field or the value cannot be read
 //
 // Preconditions:
@@ -594,26 +634,125 @@ func (d *Decoder) ruledOutFragmentHasField(key string) bool {
 	return false
 }
 
-// readValue reads the JSON value for field.
+// valueReading is how the JSON value for a Go value is read. It is decided by
+// the type of the Go value alone, looking through pointers:
+//
+//	type                                   | reading
+//	json.RawMessage                        | Raw
+//	implements graphql.Unmarshaler         | Whole
+//	map, interface                         | Whole
+//	anything else                          | Tokens
+type valueReading int
+
+const (
+	// valueReadingTokens means the value is read token by token: the decoder
+	// walks into an object or an array and decodes its fields or elements.
+	valueReadingTokens valueReading = iota + 1
+	// valueReadingRaw means the value is read whole and kept as its JSON text.
+	valueReadingRaw
+	// valueReadingWhole means the value is read whole and decoded, objects and
+	// arrays included: a custom scalar may hold either.
+	valueReadingWhole
+)
+
+// valueReadingOf decides how the JSON value for a Go value of type t is read.
 //
 // Arguments:
-//   - field: the field the value will be stored in
+//   - t: the type of the Go value the JSON value is stored in
 //
 // Returns:
-//   - json.Token: the whole value for json.RawMessage and map[string]any fields, otherwise the next token
+//   - valueReading: see the table on valueReading
+//
+// Preconditions:
+//   - t is not nil
+//
+// Postconditions:
+//   - the result is remembered in d.valueReadings
+func (d *Decoder) valueReadingOf(t reflect.Type) valueReading {
+	if reading, ok := d.valueReadings[t]; ok {
+		return reading
+	}
+
+	reading := classifyValueReading(t)
+
+	if d.valueReadings == nil {
+		d.valueReadings = map[reflect.Type]valueReading{}
+	}
+
+	d.valueReadings[t] = reading
+
+	return reading
+}
+
+// classifyValueReading decides a valueReading from a type.
+//
+// Arguments:
+//   - t: the type of the Go value the JSON value is stored in
+//
+// Returns:
+//   - valueReading: see the table on valueReading
+//
+// Preconditions:
+//   - t is not nil
+//
+// Postconditions:
+//   - none
+func classifyValueReading(t reflect.Type) valueReading {
+	unmarshalerType := reflect.TypeFor[graphql.Unmarshaler]()
+
+	for {
+		switch {
+		case t == reflect.TypeFor[json.RawMessage]():
+			return valueReadingRaw
+		case t.Implements(unmarshalerType), reflect.PointerTo(t).Implements(unmarshalerType):
+			return valueReadingWhole
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case t.Kind() == reflect.Map, t.Kind() == reflect.Interface:
+			return valueReadingWhole
+		default:
+			return valueReadingTokens
+		}
+	}
+}
+
+// readValue reads the JSON value for target.
+//
+// Arguments:
+//   - target: the Go value the JSON value will be stored in
+//
+// Returns:
+//   - json.Token: by valueReadingOf the type of target: for Tokens the next
+//     token; for Raw the whole value as a json.RawMessage; for Whole the whole
+//     value decoded, a map[string]any for an object and a []any for an array.
+//     nil for a null read whole, except a json.RawMessage that is not behind a
+//     pointer, which keeps the text null
 //   - error: non-nil if the input ends or is malformed
 //
 // Preconditions:
 //   - the tokenizer is positioned at the value
+//   - target is valid
 //
 // Postconditions:
-//   - none
-func (d *Decoder) readValue(field reflect.Value) (json.Token, error) {
-	switch field.Type() {
-	case reflect.TypeFor[json.RawMessage]():
-		return d.readRawValue()
-	case reflect.TypeFor[map[string]any]():
-		var data map[string]any
+//   - for Raw and Whole the tokenizer is positioned after the value
+func (d *Decoder) readValue(target reflect.Value) (json.Token, error) {
+	switch reading := d.valueReadingOf(target.Type()); reading {
+	case valueReadingTokens:
+		return d.readToken()
+	case valueReadingRaw:
+		raw, err := d.readRawValue()
+		if err != nil {
+			return nil, err
+		}
+
+		// Behind a pointer a null is the nil pointer, not the text null.
+		if target.Kind() == reflect.Pointer && string(raw) == "null" {
+			return nil, nil //nolint:nilnil // a nil token is the JSON null
+		}
+
+		return raw, nil
+	case valueReadingWhole:
+		var data any
 
 		err := d.jsonDecoder.Decode(&data)
 		if err != nil {
@@ -622,7 +761,7 @@ func (d *Decoder) readValue(field reflect.Value) (json.Token, error) {
 
 		return data, nil
 	default:
-		return d.readToken()
+		panic(fmt.Sprintf("unknown value reading %d", reading))
 	}
 }
 
@@ -632,7 +771,7 @@ func (d *Decoder) readValue(field reflect.Value) (json.Token, error) {
 //   - none
 //
 // Returns:
-//   - json.Token: the value as a json.RawMessage
+//   - json.RawMessage: the JSON text of the value
 //   - error: non-nil if the input ends or is malformed
 //
 // Preconditions:
@@ -640,7 +779,7 @@ func (d *Decoder) readValue(field reflect.Value) (json.Token, error) {
 //
 // Postconditions:
 //   - the tokenizer is positioned after the value
-func (d *Decoder) readRawValue() (json.Token, error) {
+func (d *Decoder) readRawValue() (json.RawMessage, error) {
 	var data json.RawMessage
 
 	err := d.jsonDecoder.Decode(&data)
@@ -657,6 +796,7 @@ func (d *Decoder) readRawValue() (json.Token, error) {
 //   - none
 //
 // Returns:
+//   - reflect.Value: the new element of the first stack that has a slice on top
 //   - error: non-nil if no stack has a slice on top
 //
 // Preconditions:
@@ -664,8 +804,8 @@ func (d *Decoder) readRawValue() (json.Token, error) {
 //
 // Postconditions:
 //   - stacks without a slice on top get an invalid value pushed instead
-func (d *Decoder) pushArrayElement() error {
-	someSliceExist := false
+func (d *Decoder) pushArrayElement() (reflect.Value, error) {
+	var firstElement reflect.Value
 
 	for i := range d.stacks {
 		v := d.stacks[i].top()
@@ -678,17 +818,20 @@ func (d *Decoder) pushArrayElement() error {
 		if v.Kind() == reflect.Slice {
 			v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem()))) // v = append(v, T).
 			f = v.Index(v.Len() - 1)
-			someSliceExist = true
+
+			if !firstElement.IsValid() {
+				firstElement = f
+			}
 		}
 
 		d.stacks[i].values = append(d.stacks[i].values, f)
 	}
 
-	if !someSliceExist {
-		return fmt.Errorf("slice doesn't exist in any of %v places to unmarshal", len(d.stacks))
+	if !firstElement.IsValid() {
+		return reflect.Value{}, fmt.Errorf("slice doesn't exist in any of %v places to unmarshal", len(d.stacks))
 	}
 
-	return nil
+	return firstElement, nil
 }
 
 // assignNull stores a JSON null: the value on top of every stack is reset and popped.
@@ -723,7 +866,7 @@ func (d *Decoder) assignNull() {
 // assignScalar stores a scalar JSON value into the value on top of every stack and pops it.
 //
 // Arguments:
-//   - tok: a string, json.Number, bool, json.RawMessage, or map[string]any
+//   - tok: a string, json.Number, bool, json.RawMessage, map[string]any, or []any
 //
 // Returns:
 //   - error: non-nil if a value rejects tok
