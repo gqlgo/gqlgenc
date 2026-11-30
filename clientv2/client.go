@@ -536,7 +536,7 @@ func (c *Client) prepareMultipartFormBody(
 				return "", fmt.Errorf("form file %w", err)
 			}
 
-			_, err = io.Copy(part, file.File.File)
+			err = copyUploadFile(part, file.File.File)
 			if err != nil {
 				return "", fmt.Errorf("copy file %w", err)
 			}
@@ -549,6 +549,44 @@ func (c *Client) prepareMultipartFormBody(
 	}
 
 	return writer.FormDataContentType(), nil
+}
+
+// copyUploadFile copies the rest of an upload file and puts the file back where it was,
+// so that the same upload can be sent again.
+//
+// Arguments:
+//   - destination: the file part of the multipart form
+//   - uploadFile: the file of the upload
+//
+// Returns:
+//   - error: non-nil if the file cannot be read, the part cannot be written,
+//     or the file cannot be put back
+//
+// Preconditions:
+//   - uploadFile is not nil
+//
+// Postconditions:
+//   - destination holds the file from its offset at the call to its end
+//   - the offset of uploadFile is the one it had at the call; a file that cannot
+//     report its offset is left at its end
+func copyUploadFile(destination io.Writer, uploadFile io.ReadSeeker) error {
+	offset, err := uploadFile.Seek(0, io.SeekCurrent)
+	if err != nil {
+		// The file cannot seek, for example a stream wrapped to satisfy
+		// io.ReadSeeker. It can be sent once.
+		_, err = io.Copy(destination, uploadFile)
+
+		return err
+	}
+
+	_, copyErr := io.Copy(destination, uploadFile)
+
+	_, err = uploadFile.Seek(offset, io.SeekStart)
+	if err != nil {
+		return errors.Join(copyErr, fmt.Errorf("restore the offset: %w", err))
+	}
+
+	return copyErr
 }
 
 func (c *Client) do(_ context.Context, req *http.Request, _ *GQLRequestInfo, res any) error {
