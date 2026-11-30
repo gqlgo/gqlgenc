@@ -37,6 +37,7 @@ func RenderTemplate(cfg *config.Config, fragments []*Fragment, operations []*Ope
 			"Operation":           operations,
 			"OperationResponse":   operationResponses,
 			"GenerateClient":      generateCfg.ShouldGenerateClient(),
+			"GenerateGetters":     generateCfg.ShouldGenerateGetters(),
 			"StructSources":       structSources,
 			"ClientInterfaceName": generateCfg.GetClientInterfaceName(),
 		},
