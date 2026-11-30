@@ -82,12 +82,13 @@ func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Oper
 		"Operation":           operations,
 		"OperationResponse":   operationResponses,
 		"GenerateClient":      generateCfg.ShouldGenerateClient(),
+		"GenerateGetters":     generateCfg.ShouldGenerateGetters(),
 		"StructSources":       structSources,
 		"ClientInterfaceName": generateCfg.GetClientInterfaceName(),
 	}
 
 	if !response.IsDefined() {
-		return renderFile(cfg, client, client.Pkg(), clientHeaderTemplate+responseTypesTemplate+clientOperationsTemplate, fragments, data)
+		return renderFile(cfg, client, client.Pkg(), strings.Join([]string{clientHeaderTemplate, responseTypesTemplate, clientOperationsTemplate}, ""), fragments, data)
 	}
 
 	// Before the client: the client imports the package of the response types,
@@ -97,7 +98,7 @@ func renderOutputs(cfg *config.Config, fragments []*Fragment, operations []*Oper
 		return err
 	}
 
-	return renderFile(cfg, client, response.Pkg(), clientHeaderTemplate+clientOperationsTemplate, fragments, data)
+	return renderFile(cfg, client, response.Pkg(), strings.Join([]string{clientHeaderTemplate, clientOperationsTemplate}, ""), fragments, data)
 }
 
 // renderFile writes one generated file.

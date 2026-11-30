@@ -80,6 +80,7 @@ generate:
   structFieldsAlwaysPointers: true # Optional: Always use pointers for struct fields (default: true). [same as gqlgen](https://github.com/99designs/gqlgen/blob/e1ef86e795e738654c98553b325a248c02c8c2f8/docs/content/config.md?plain=1#L73)
   onlyUsedModels: true # Optional: Only generate used models
   includeDescriptionsInQuery: false # Optional: Keep the descriptions written in query files in the query sent to the server (default: false)
+  enableGetters: true # Optional: Generate a nil-safe getter for every field of the fragment and response types (default: true)
   enableClientJsonOmitemptyTag: true # Optional: Controls whether the "omitempty" option is added to JSON tags (default: true)
   enableModelJsonOmitemptyTag: true # Optional: Overrides enableClientJsonOmitemptyTag for generated models; needs model:
   enableModelJsonOmitzeroTag: false # Optional: Overrides enableClientJsonOmitzeroTag for generated models; needs model:
@@ -300,6 +301,17 @@ The generated field therefore has the Go type of a nullable field: a non-null `n
 
 A field selected more than once keeps its non-null type when one of the selections has neither directive.
 The fields inside a fragment spread or an inline fragment that carries the directive keep their own types and have the zero value when left out.
+
+### Getters
+
+Every field of the generated fragment and response types has a getter that is safe to call on a nil receiver, so calls can be chained without nil checks:
+
+```go
+name := res.GetUser().GetProfile().GetName()
+```
+
+These getters are a large part of the generated code. Set `generate.enableGetters: false` to leave them out.
+The getters that convert a type to the type of a fragment it spreads (`GetUserFragment()`) are generated either way.
 
 ### Subscription
 
