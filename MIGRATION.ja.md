@@ -300,6 +300,7 @@ type UserOperation_User_User struct {
 - クエリドキュメントはミニファイされて送信されます
 - `Accept` ヘッダーで `application/graphql-response+json` をネゴシエーションします
 - `graphql.Upload` はネストした input やリスト内でも自動で multipart になります
+- `MarshalGQL`・`UnmarshalGQL`（gqlgen の `graphql.Marshaler`・`graphql.Unmarshaler` と `MarshalGQLContext`）は呼ばれなくなりました。v0 は変数を `MarshalJSON` より `MarshalGQL` を優先してエンコードし、応答を `UnmarshalGQL` でデコードしていました。v1 は json/v2 だけでエンコード・デコードし、`MarshalJSON`・`UnmarshalJSON`、`MarshalText`・`UnmarshalText`、または型の既定のエンコードを使います。`bind.type.packages` や `bind.type.named` で bind した独自スカラーのうち、`MarshalGQL` が JSON のエンコードと違う値を書く型は、JSON のエンコードの値で送られ、その型へデコードする応答も変換されません。たとえば `MarshalGQL` で Go の値 `"product-create"` を enum 値 `"PRODUCT_CREATE"` に写す `type Topic string` は、`"product-create"` で送られ、応答の `"PRODUCT_CREATE"` はそのままデコードされます。このような型には、`MarshalGQL`・`UnmarshalGQL` と同じ値を読み書きする `MarshalJSON`・`UnmarshalJSON` を実装してください。gqlgen が生成する enum は `MarshalJSON`・`UnmarshalJSON` を持つため、変更は要りません
 
 ## 9. Subscription（v1 で新規対応）
 
