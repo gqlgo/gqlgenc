@@ -485,14 +485,19 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		if baseType, name, ok := g.fragmentBinding(sel.Definition); ok {
 			return &Field{Name: name, Type: baseType, TypeKind: FragmentSpread, PossibleTypes: nil}
 		}
+		// Response types are always exported, so that users can name the fragment type (productFragment →
+		// ProductFragment). Only the first letter is upper-cased, as for the parent name in fieldTypeName, so the
+		// nested types (ProductFragment_Owner) start with this name. The field gets the same name, so that it is
+		// sorted among the other fields by its Go name.
+		typeName := firstUpper(sel.Name)
 		namedType, ok := g.fragmentTypes[sel.Name]
 		if !ok {
-			fields := g.newFields(sel.Name, sel.Definition.SelectionSet)
-			g.claimTypeName(sel.Name, typeNameOrigin{kind: originFragment, name: sel.Name})
-			namedType = g.newResponseTypeSorted(sel.Name, fields)
+			fields := g.newFields(typeName, sel.Definition.SelectionSet)
+			g.claimTypeName(typeName, typeNameOrigin{kind: originFragment, name: sel.Name})
+			namedType = g.newResponseTypeSorted(typeName, fields)
 			g.fragmentTypes[sel.Name] = namedType
 		}
-		return &Field{Name: sel.Name, Type: namedType, TypeKind: FragmentSpread, PossibleTypes: nil}
+		return &Field{Name: typeName, Type: namedType, TypeKind: FragmentSpread, PossibleTypes: nil}
 	case *graphql.InlineFragment:
 		// Inline fragment branches are also generated as named types. With anonymous structs, Go's type identity
 		// rules would force users building values to write literals matching even the json tags, making tests and

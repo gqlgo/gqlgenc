@@ -56,7 +56,7 @@ query UserOperation($articleId: ID!, $metadataId: ID!, $size: Int = 100, $userId
         private
       }
     }
-    ...UserFragment1
+    ...userFragment1
     ...UserFragment2
     ... on User {
       name
@@ -140,7 +140,8 @@ query FilteredKeys($filters: [FilterInput!]!, $ids: [ID!]!, $matrix: [[String!]]
   filteredKeys(filters: $filters, ids: $ids, matrix: $matrix)
 }
 
-fragment UserFragment1 on User {
+# A fragment name starting with a lower-case letter still generates an exported type (UserFragment1).
+fragment userFragment1 on User {
   __typename
   name
   name
