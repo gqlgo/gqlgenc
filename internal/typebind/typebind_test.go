@@ -394,6 +394,80 @@ func TestBinder_AutobindType(t *testing.T) {
 			},
 		},
 		{
+			// A package that does not type-check still has all its declarations, and a bound package may refer to
+			// types that are generated later, so type errors do not stop binding
+			name: "returns the type when the package has only type errors",
+			fields: fields{
+				pkgs: map[string]*packages.Package{
+					"example.com/shop/domain": func() *packages.Package {
+						pkg := newTestPackage(t, "example.com/shop/domain", "domain", "Status")
+						pkg.Errors = []packages.Error{
+							{Msg: "# example.com/shop/domain\ndomain/status.go:5:13: cannot use \"x\" (untyped string constant) as int value in variable declaration", Kind: packages.ListError},
+							{Pos: "/src/domain/status.go:5:13", Msg: "cannot use \"x\" (untyped string constant) as int value in variable declaration", Kind: packages.TypeError},
+						}
+
+						return pkg
+					}(),
+				},
+			},
+			args: args{
+				schemaTypeName: "Status",
+				autobindPkgs:   []string{"example.com/shop/domain"},
+			},
+			want: want{
+				goType: "example.com/shop/domain.Status",
+			},
+		},
+		{
+			// While another process rewrites a generated file, the file is empty and the types it declares are
+			// missing. Generating them locally instead of binding them would go unnoticed, so it is an error
+			name: "an error when a file of the package is empty and cannot be parsed",
+			fields: fields{
+				pkgs: map[string]*packages.Package{
+					"example.com/shop/domain": func() *packages.Package {
+						pkg := newTestPackage(t, "example.com/shop/domain", "domain", "Other")
+						pkg.Errors = []packages.Error{
+							{Pos: "domain/model_gen.go:1:1", Msg: "expected 'package', found 'EOF'", Kind: packages.ListError},
+							{Pos: "/src/domain/model_gen.go:1:1", Msg: "expected 'package', found 'EOF'", Kind: packages.ParseError},
+						}
+
+						return pkg
+					}(),
+				},
+			},
+			args: args{
+				schemaTypeName: "Status",
+				autobindPkgs:   []string{"example.com/shop/domain"},
+			},
+			want: want{
+				err: cmpopts.AnyError,
+			},
+		},
+		{
+			// A truncated file loses the declarations after the cut, so even a type that was found cannot show that
+			// the others are complete
+			name: "an error when a file of the package is truncated, even if the type is found",
+			fields: fields{
+				pkgs: map[string]*packages.Package{
+					"example.com/shop/domain": func() *packages.Package {
+						pkg := newTestPackage(t, "example.com/shop/domain", "domain", "Status")
+						pkg.Errors = []packages.Error{
+							{Pos: "/src/domain/model_gen.go:6:15", Msg: "expected '}', found 'EOF'", Kind: packages.ParseError},
+						}
+
+						return pkg
+					}(),
+				},
+			},
+			args: args{
+				schemaTypeName: "Status",
+				autobindPkgs:   []string{"example.com/shop/domain"},
+			},
+			want: want{
+				err: cmpopts.AnyError,
+			},
+		},
+		{
 			// Types cannot be looked up in a package that failed to load (recorded as nil)
 			name: "an error when the package could not be loaded",
 			fields: fields{

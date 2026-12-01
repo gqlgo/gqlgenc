@@ -291,10 +291,18 @@ func (b *Binder) RequireModules(importPaths []string) error {
 // modulePkg returns the autobind package importPath. A nonexistent import path is loaded as an empty package with
 // no types, and generation would succeed without binding any type, so, as in gqlgen's autobind, a package that
 // belongs to no module is an error.
+//
+// A package with a file that cannot be parsed is also an error. A file that another process is rewriting (an empty
+// or truncated generated file) is loaded without the types it declares, and autobind would then silently generate
+// those types locally instead of binding them. Type errors are allowed: the declarations are still loaded, and a
+// bound package may refer to types that are generated later.
 func (b *Binder) modulePkg(importPath string) (*packages.Package, error) {
 	pkg, err := b.pkg(importPath)
 	if err == nil && pkg.Module == nil {
 		err = fmt.Errorf("package does not belong to any module: %s%s", importPath, loadErrorsNote(pkg))
+	}
+	if err == nil && hasParseError(pkg) {
+		err = fmt.Errorf("package has files that cannot be parsed, so some of its types may be missing%s", loadErrorsNote(pkg))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to load %s - make sure you're using an import path to a package that exists: %w", importPath, err)

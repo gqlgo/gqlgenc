@@ -85,6 +85,14 @@ func loadErrorMessage(loadErr packages.Error) string {
 	return loadErr.Pos + ": " + loadErr.Msg
 }
 
+// hasParseError reports whether pkg has a file that cannot be parsed. Such a file contributes none (an empty file)
+// or only some (a truncated file) of its declarations to pkg.Types.
+func hasParseError(pkg *packages.Package) bool {
+	return slices.ContainsFunc(pkg.Errors, func(loadErr packages.Error) bool {
+		return loadErr.Kind == packages.ParseError
+	})
+}
+
 // loadErrorsNote returns a note appended to the end of an error message if pkg has load errors.
 // Otherwise it returns an empty string.
 func loadErrorsNote(pkg *packages.Package) string {
