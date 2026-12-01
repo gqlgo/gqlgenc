@@ -235,6 +235,7 @@ GraphQL エラー時も部分データが `res` に入ります。
 - レスポンス型は常に公開型です（アンダースコア区切りの型名）
 - nil セーフ getter は既定で生成されません。必要なら `generate.query.getters: true` を指定してください
 - 構造体のフィールドの getter は v0 と同じくポインタを返しますが、名前付きのスカラー（`domain.ID` など）の getter は値を返します（v0 は `*domain.ID` を返していました）。`GetID() *domain.ID` を求める interface は `GetID() domain.ID` に変える必要があります
+- 構造体のフィールドの getter が返すポインタは nil になりません。レシーバが nil なら、新しいゼロ値を指します。フラグメントは包みの型の構造体のフィールドになったため、包みが nil のとき（サーバが `null` を返したときなど）、フラグメントの getter（`x.GetProductFragment()` など）は nil ではなく空のフラグメントを返します。v0 ではフラグメントの値そのものが nil になり得たので、利用側は nil と比べて判定できました。そのような値を getter の呼び出しに書き換えるときは、getter を呼ぶ前に包みが nil かを確かめてください
 - 構造体タグから `graphql` タグが消え、`json` タグのみになりました
 
 GraphQL クエリと v0 / v1 の生成コード比較（UserOperation の例）:
