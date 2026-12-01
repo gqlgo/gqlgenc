@@ -1,0 +1,16 @@
+query GetItem($id: ID!) {
+    item(id: $id) {
+        id
+    }
+}
+
+subscription ItemCreated {
+    itemCreated {
+        id
+        name
+    }
+}
+
+subscription ItemDeleted {
+    itemDeleted
+}

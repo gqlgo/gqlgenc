@@ -41,6 +41,7 @@ var nonGoldenFixtures = map[string]bool{
 	"multi_config":             true,
 	"field_name_collision":     true, // expects an error; see TestGenerator_fieldNameCollision
 	"client_only_unbound_type": true, // expects an error; see TestGenerator_clientOnlyUnboundType
+	"subscription_operation":   true, // expects an error; see TestGenerator_subscriptionOperation
 }
 
 func (s *Suite) TestGenerator_withTestData() {
@@ -258,6 +259,26 @@ func (s *Suite) TestGenerator_restoresLeftoverBackup() {
 
 	s.Equal(clientBefore, s.readFile(clientPath))
 	s.Require().NoError(assertNoOutputBackup(dir))
+}
+
+// TestGenerator_subscriptionOperation verifies that a subscription operation is an
+// error that names the operation and where it is written, instead of a method that
+// sends one HTTP POST (#389).
+func (s *Suite) TestGenerator_subscriptionOperation() {
+	s.useDirForTest(filepath.Join("testdata", "subscription_operation"))
+
+	cfg, err := config.LoadConfig("./gqlgenc.yml")
+	s.Require().NoError(err)
+
+	cfg.GQLConfig.SkipValidation = true
+	cfg.GQLConfig.SkipModTidy = true
+
+	err = generator.Generate(context.Background(), cfg)
+	s.Require().ErrorContains(err, "subscription operations are not supported")
+	s.Require().ErrorContains(err, "ItemCreated (queries/query.graphql:7)")
+	s.Require().ErrorContains(err, "ItemDeleted (queries/query.graphql:14)")
+	s.NotContains(err.Error(), "GetItem")
+	s.NoFileExists(filepath.Join("actual", "client.go"))
 }
 
 // TestGenerator_fieldNameCollision verifies that two response keys that map to the
