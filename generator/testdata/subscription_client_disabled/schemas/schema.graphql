@@ -1,0 +1,13 @@
+type Query {
+    item(id: ID!): Item
+}
+
+type Subscription {
+    itemCreated: Item!
+    itemDeleted: ID!
+}
+
+type Item {
+    id: ID!
+    name: String!
+}

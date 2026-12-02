@@ -2,6 +2,7 @@ package clientgenv2
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/99designs/gqlgen/codegen/config"
 	"github.com/99designs/gqlgen/plugin"
@@ -70,6 +71,13 @@ func (p *Plugin) MutateConfig(cfg *config.Config) error {
 
 	var err error
 
+	if p.GenerateConfig.ShouldGenerateClient() {
+		err = checkNoSubscription(queryDocument.Operations)
+		if err != nil {
+			return err
+		}
+	}
+
 	operationQueryDocuments := p.operationQueryDocuments
 	if operationQueryDocuments == nil {
 		operationQueryDocuments, err = querydocument.QueryDocumentsByOperations(cfg.Schema, queryDocument.Operations)
@@ -112,4 +120,43 @@ func (p *Plugin) MutateConfig(cfg *config.Config) error {
 	}
 
 	return nil
+}
+
+// checkNoSubscription rejects subscription operations: a client method sends
+// one HTTP POST and decodes one response, so it cannot receive the events of a
+// subscription.
+//
+// Arguments:
+//   - operations: the operations of the query files
+//
+// Returns:
+//   - error: non-nil if an operation is a subscription; it names every such
+//     operation with the position it is written at
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - operations is not changed
+func checkNoSubscription(operations ast.OperationList) error {
+	var subscriptions []string
+
+	for _, operation := range operations {
+		if operation.Operation != ast.Subscription {
+			continue
+		}
+
+		subscription := operation.Name
+		if position := operation.Position; position != nil && position.Src != nil {
+			subscription = fmt.Sprintf("%s (%s:%d)", operation.Name, position.Src.Name, position.Line)
+		}
+
+		subscriptions = append(subscriptions, subscription)
+	}
+
+	if len(subscriptions) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("subscription operations are not supported: %s; remove them from the query files, or set generate.client: false to generate only the types", strings.Join(subscriptions, ", "))
 }

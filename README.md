@@ -335,6 +335,9 @@ A nullable field is a pointer in both cases, and so is a non-null object field u
 
 This client does not support subscription. If you need a subscription, please create an issue or pull request.
 
+A `subscription` operation in a query file is an error at generation time, because a generated method sends one HTTP POST and cannot receive a stream of events.
+With `generate.client: false`, no method is generated and the response types of a subscription are generated like those of a query.
+
 ### Pre-conditions
 
 [clientgenv2](https://github.com/gqlgo/gqlgenc/tree/master/clientgenv2) is created based on [modelgen](https://github.com/99designs/gqlgen/tree/master/plugin/modelgen). So if you don't have a modelgen, it may be a mysterious move.
