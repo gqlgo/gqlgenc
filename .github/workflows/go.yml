@@ -1,7 +1,7 @@
 name: Go
 on:
   push:
-    branches: [ v3 ]
+    branches: [ v3, v3dev ]
   pull_request:
 jobs:
   build:
