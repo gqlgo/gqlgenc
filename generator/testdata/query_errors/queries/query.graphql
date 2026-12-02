@@ -1,0 +1,6 @@
+# TestGenerator_queryErrors replaces this file with the query of each case.
+query GetUser($id: ID!) {
+    user(id: $id) {
+        id
+    }
+}
