@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -484,54 +485,19 @@ func TestChainInterceptor(t *testing.T) {
 	require.Equal(t, outputError, err, "chain must return invokers's error")
 }
 
-func Test_prepareMultipartFormBody(t *testing.T) {
+func TestWriteMultipartForm(t *testing.T) {
 	t.Parallel()
 
-	t.Run("bad form field", func(t *testing.T) {
+	t.Run("fields come before the files and the body is terminated exactly once", func(t *testing.T) {
 		t.Parallel()
 
 		body := new(bytes.Buffer)
-		formFields := []FormField{
-			{
-				Name:  "field",
-				Value: make(chan struct{}),
-			},
+		encodedUploads := []encodedUpload{
+			{Path: "variables.file", Upload: graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))}},
+			{Path: "variables.files.0", Upload: graphql.Upload{Filename: "file2.txt", File: bytes.NewReader([]byte("content 2"))}},
 		}
 
-		contentType, err := (&Client{}).prepareMultipartFormBody(context.Background(), body, formFields, []MultipartFilesGroup{})
-
-		require.Equal(t, contentType, "")
-		require.EqualError(t, err, "encode field: json: unsupported type: chan struct {}")
-	})
-
-	t.Run("no errors", func(t *testing.T) {
-		t.Parallel()
-
-		body := new(bytes.Buffer)
-		formFields := []FormField{
-			{
-				Name:  "field",
-				Value: "value",
-			},
-		}
-
-		contentType, err := (&Client{}).prepareMultipartFormBody(context.Background(), body, formFields, []MultipartFilesGroup{})
-
-		require.Contains(t, contentType, "multipart/form-data; boundary=")
-		require.NoError(t, err)
-	})
-
-	t.Run("body is terminated exactly once", func(t *testing.T) {
-		t.Parallel()
-
-		body := new(bytes.Buffer)
-		formFields := []FormField{{Name: "operations", Value: "value"}}
-		files := []MultipartFilesGroup{{Files: []MultipartFile{{
-			Index: 0,
-			File:  graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))},
-		}}}}
-
-		contentType, err := (&Client{}).prepareMultipartFormBody(context.Background(), body, formFields, files)
+		contentType, err := (&Client{}).writeMultipartForm(context.Background(), body, []byte(`{"query":"q"}`), encodedUploads)
 		require.NoError(t, err)
 
 		boundary := strings.TrimPrefix(contentType, "multipart/form-data; boundary=")
@@ -539,7 +505,10 @@ func Test_prepareMultipartFormBody(t *testing.T) {
 
 		reader := multipart.NewReader(bytes.NewReader(body.Bytes()), boundary)
 
-		var partNames []string
+		var (
+			partNames    []string
+			partContents []string
+		)
 
 		for {
 			part, err := reader.NextPart()
@@ -548,15 +517,24 @@ func Test_prepareMultipartFormBody(t *testing.T) {
 			}
 
 			require.NoError(t, err)
+
+			content, err := io.ReadAll(part)
+			require.NoError(t, err)
+
 			partNames = append(partNames, part.FormName())
+			partContents = append(partContents, string(content))
 		}
 
-		require.Equal(t, []string{"operations", "0"}, partNames)
+		require.Equal(t, []string{"operations", "map", "0", "1"}, partNames)
+		require.Equal(t,
+			[]string{`{"query":"q"}`, `{"0":["variables.file"],"1":["variables.files.0"]}`, "content", "content 2"},
+			partContents,
+		)
 	})
 }
 
-// TestClassifyVariable goes through every row of the table on variableKind.
-func TestClassifyVariable(t *testing.T) {
+// TestEncodeWithUploads verifies which values are files and where they are reported.
+func TestEncodeWithUploads(t *testing.T) {
 	t.Parallel()
 
 	upload := graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))}
@@ -568,38 +546,52 @@ func TestClassifyVariable(t *testing.T) {
 	}
 
 	tests := []struct {
-		name        string
-		value       any
-		want        variableKind
-		wantUploads int
+		name      string
+		value     any
+		want      string
+		wantPaths []string
 	}{
-		{name: "an Upload is one file", value: upload, want: variableKindUpload, wantUploads: 1},
-		{name: "a pointer to an Upload is one file", value: &upload, want: variableKindUpload, wantUploads: 1},
-		{name: "a nil pointer to an Upload is JSON", value: nilUpload, want: variableKindJSON},
-		{name: "a list of Upload pointers is a list of files", value: []*graphql.Upload{&upload, nil}, want: variableKindUploadList, wantUploads: 2},
-		{name: "an empty list of Upload pointers is a list of files", value: []*graphql.Upload{}, want: variableKindUploadList},
-		{name: "a nil list of Upload pointers is JSON", value: []*graphql.Upload(nil), want: variableKindJSON},
-		{name: "nil is JSON", value: nil, want: variableKindJSON},
-		{name: "a scalar is JSON", value: "val", want: variableKindJSON},
-		{name: "a list of Upload values is not found", value: []graphql.Upload{upload}, want: variableKindJSON},
-		{name: "an Upload in a struct is not found", value: inputWithUpload{Image: upload}, want: variableKindJSON},
-		{name: "an Upload in a list of structs is not found", value: []*inputWithUpload{{Image: upload}}, want: variableKindJSON},
+		{name: "an Upload is a file", value: upload, want: `null`, wantPaths: []string{""}},
+		{name: "a pointer to an Upload is a file", value: &upload, want: `null`, wantPaths: []string{""}},
+		{name: "a nil pointer to an Upload is not a file", value: nilUpload, want: `null`},
+		{name: "an Upload without a File is not a file", value: graphql.Upload{Filename: "file.txt"}, want: `null`},
+		{name: "a list of Upload pointers", value: []*graphql.Upload{&upload, nil, &upload}, want: `[null,null,null]`, wantPaths: []string{"0", "2"}},
+		{name: "an empty list of Upload pointers", value: []*graphql.Upload{}, want: `[]`},
+		{name: "a nil list of Upload pointers", value: []*graphql.Upload(nil), want: `null`},
+		{name: "nil", value: nil, want: `null`},
+		{name: "a scalar", value: "val", want: `"val"`},
+		{name: "a list of Upload values", value: []graphql.Upload{upload}, want: `[null]`, wantPaths: []string{"0"}},
+		{name: "an Upload in a struct", value: inputWithUpload{Image: upload}, want: `{"image":null}`, wantPaths: []string{"image"}},
+		{name: "an Upload in a list of structs", value: []*inputWithUpload{{Image: upload}}, want: `[{"image":null}]`, wantPaths: []string{"0.image"}},
+		{name: "an Upload behind an interface", value: map[string]any{"a": any(&upload)}, want: `{"a":null}`, wantPaths: []string{"a"}},
+		{
+			name:      "map keys are visited in order, and their slashes and tildes are kept",
+			value:     map[string]any{"b/c": upload, "a~d": upload},
+			want:      `{"a~d":null,"b/c":null}`,
+			wantPaths: []string{"a~d", "b/c"},
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			kind, uploads := classifyVariable(tt.value)
+			encoded, encodedUploads, err := (&Encoder{}).encodeWithUploads(context.Background(), tt.value)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(encoded))
 
-			require.Equal(t, tt.want, kind)
-			require.Len(t, uploads, tt.wantUploads)
+			var paths []string
+			for _, encodedUpload := range encodedUploads {
+				paths = append(paths, encodedUpload.Path)
+				require.Equal(t, upload, encodedUpload.Upload)
+			}
+
+			require.Equal(t, tt.wantPaths, paths)
 		})
 	}
 }
 
-// TestRequestBodyKindOf verifies that a variable holding files makes the body a
-// multipart form, even when its list has no file.
+// TestRequestBodyKindOf verifies that only a request holding a file is a multipart form.
 func TestRequestBodyKindOf(t *testing.T) {
 	t.Parallel()
 
@@ -624,210 +616,114 @@ func TestRequestBodyKindOf(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			multipartFilesGroups, _, _ := parseMultipartFiles(tt.vars)
+			_, encodedUploads, err := (&Encoder{}).encodeWithUploads(context.Background(), tt.vars)
+			require.NoError(t, err)
 
-			require.Equal(t, tt.want, requestBodyKindOf(multipartFilesGroups))
+			require.Equal(t, tt.want, requestBodyKindOf(encodedUploads))
 		})
 	}
 }
 
-func Test_parseMultipartFiles(t *testing.T) {
+// TestClientPostUploadVariables verifies how a variable that is an upload, or a list of uploads, is sent.
+func TestClientPostUploadVariables(t *testing.T) {
 	t.Parallel()
 
-	t.Run("no files in vars", func(t *testing.T) {
-		t.Parallel()
+	newUpload := func(content string) *graphql.Upload {
+		return &graphql.Upload{Filename: content + ".txt", File: strings.NewReader(content)}
+	}
 
-		vars := map[string]any{
-			"field":  "val",
-			"field2": "val2",
-		}
-
-		multipartFilesGroups, mapping, varsMutated := parseMultipartFiles(vars)
-
-		require.Contains(t, varsMutated, "field")
-		require.Contains(t, varsMutated, "field2")
-		require.Len(t, mapping, 0)
-		require.Len(t, multipartFilesGroups, 0)
-	})
-
-	t.Run("has file in vars", func(t *testing.T) {
-		t.Parallel()
-
-		vars := map[string]any{
-			"field": "val",
-			"fieldFile": graphql.Upload{
-				Filename: "file.txt",
-				File:     bytes.NewReader([]byte("content")),
+	tests := []struct {
+		name             string
+		vars             map[string]any
+		wantVariables    string
+		wantMap          string
+		wantFileContents map[string]string
+	}{
+		{
+			name:             "an upload",
+			vars:             map[string]any{"field": "val", "file": *newUpload("file")},
+			wantVariables:    `{"field":"val","file":null}`,
+			wantMap:          `{"0":["variables.file"]}`,
+			wantFileContents: map[string]string{"0": "file"},
+		},
+		{
+			name:             "a pointer to an upload, next to a nil one",
+			vars:             map[string]any{"file": newUpload("file"), "other": (*graphql.Upload)(nil)},
+			wantVariables:    `{"file":null,"other":null}`,
+			wantMap:          `{"0":["variables.file"]}`,
+			wantFileContents: map[string]string{"0": "file"},
+		},
+		{
+			name:             "a list of uploads with a nil element",
+			vars:             map[string]any{"files": []*graphql.Upload{newUpload("first"), nil, newUpload("third")}},
+			wantVariables:    `{"files":[null,null,null]}`,
+			wantMap:          `{"0":["variables.files.0"],"1":["variables.files.2"]}`,
+			wantFileContents: map[string]string{"0": "first", "1": "third"},
+		},
+		{
+			name: "uploads in several variables are numbered in the order of the variable names",
+			vars: map[string]any{
+				"b": newUpload("b"),
+				"a": []*graphql.Upload{newUpload("a0"), newUpload("a1")},
+				"c": newUpload("c"),
 			},
-		}
+			wantVariables:    `{"a":[null,null],"b":null,"c":null}`,
+			wantMap:          `{"0":["variables.a.0"],"1":["variables.a.1"],"2":["variables.b"],"3":["variables.c"]}`,
+			wantFileContents: map[string]string{"0": "a0", "1": "a1", "2": "b", "3": "c"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		multipartFilesGroups, mapping, varsMutated := parseMultipartFiles(vars)
+			httpClient := &captureHTTPClient{}
+			client := NewClient(httpClient, "https://example.com/graphql", nil)
 
-		require.Contains(t, varsMutated, "field")
-		require.Contains(t, varsMutated, "fieldFile")
+			varsBefore := maps.Clone(tt.vars)
 
-		fieldFile, ok := varsMutated["fieldFile"]
-		if !ok {
-			t.Fatal("fieldFile must present!")
-		}
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, tt.vars)
+			require.NoError(t, err)
 
-		require.Len(t, mapping, 1)
-		require.Len(t, multipartFilesGroups, 1)
-		require.Equal(t, multipartFilesGroups[0].IsMultiple, false)
-		require.Len(t, multipartFilesGroups[0].Files, 1)
-		require.Nil(t, fieldFile)
-	})
-
-	t.Run("has optional file in vars", func(t *testing.T) {
-		t.Parallel()
-
-		vars := map[string]any{
-			"field": "val",
-			"fieldFile": &graphql.Upload{
-				Filename: "file.txt",
-				File:     bytes.NewReader([]byte("content")),
-			},
-		}
-
-		multipartFilesGroups, mapping, varsMutated := parseMultipartFiles(vars)
-
-		require.Contains(t, varsMutated, "field")
-		require.Contains(t, varsMutated, "fieldFile")
-
-		fieldFile, ok := varsMutated["fieldFile"]
-		if !ok {
-			t.Fatal("fieldFile must present!")
-		}
-
-		require.Len(t, mapping, 1)
-		require.Len(t, multipartFilesGroups, 1)
-		require.Equal(t, multipartFilesGroups[0].IsMultiple, false)
-		require.Len(t, multipartFilesGroups[0].Files, 1)
-		require.Nil(t, fieldFile)
-	})
-
-	t.Run("has no optional file in vars", func(t *testing.T) {
-		t.Parallel()
-
-		vars := map[string]any{
-			"field":     "val",
-			"fieldFile": nil,
-		}
-
-		multipartFilesGroups, mapping, varsMutated := parseMultipartFiles(vars)
-
-		require.Contains(t, varsMutated, "field")
-		require.Contains(t, varsMutated, "fieldFile")
-
-		fieldFile, ok := varsMutated["fieldFile"]
-		if !ok {
-			t.Fatal("fieldFile must present!")
-		}
-
-		require.Len(t, mapping, 0)
-		require.Len(t, multipartFilesGroups, 0)
-		require.Nil(t, fieldFile)
-	})
-
-	t.Run("has few files in vars", func(t *testing.T) {
-		t.Parallel()
-
-		vars := map[string]any{
-			"field": "val",
-			"fieldFiles": []*graphql.Upload{
-				{
-					Filename: "file.txt",
-					File:     bytes.NewReader([]byte("content")),
-				},
-				{
-					Filename: "file2.txt",
-					File:     bytes.NewReader([]byte("content file2")),
-				},
-			},
-		}
-
-		multipartFilesGroups, mapping, varsMutated := parseMultipartFiles(vars)
-
-		require.Contains(t, varsMutated, "field")
-		require.Contains(t, varsMutated, "fieldFiles")
-
-		fieldFiles, ok := varsMutated["fieldFiles"]
-		if !ok {
-			t.Fatal("fieldFile must present!")
-		}
-
-		require.Len(t, mapping, 2)
-		require.Len(t, multipartFilesGroups, 1)
-		require.Equal(t, multipartFilesGroups[0].IsMultiple, true)
-		require.Len(t, multipartFilesGroups[0].Files, 2)
-		require.ElementsMatch(t, fieldFiles, make([]struct{}, 2))
-	})
-
-	t.Run("has a nil file in files", func(t *testing.T) {
-		t.Parallel()
-
-		vars := map[string]any{
-			"fieldFiles": []*graphql.Upload{
-				{
-					Filename: "file.txt",
-					File:     bytes.NewReader([]byte("content")),
-				},
-				nil,
-			},
-		}
-
-		var (
-			multipartFilesGroups []MultipartFilesGroup
-			mapping              map[string][]string
-			varsMutated          map[string]any
-		)
-
-		require.NotPanics(t, func() {
-			multipartFilesGroups, mapping, varsMutated = parseMultipartFiles(vars)
+			operations, mapping := multipartFormFields(t, httpClient)
+			require.JSONEq(t,
+				`{"query":"mutation { upload }","variables":`+tt.wantVariables+`,"operationName":"Upload"}`,
+				operations,
+			)
+			require.JSONEq(t, tt.wantMap, mapping)
+			require.Equal(t, tt.wantFileContents, uploadedFileContents(t, httpClient))
+			require.Equal(t, varsBefore, tt.vars, "the caller's map must keep the uploads")
 		})
+	}
+}
 
-		require.Equal(t, map[string][]string{"0": {"variables.fieldFiles.0"}}, mapping)
-		require.Len(t, multipartFilesGroups, 1)
-		require.Len(t, multipartFilesGroups[0].Files, 1)
-		require.Equal(t, 0, multipartFilesGroups[0].Files[0].Index)
-		require.Equal(t, []any{struct{}{}, nil}, varsMutated["fieldFiles"])
-	})
+// TestClientPostUnencodableVariable verifies that Post reports a variable it cannot encode,
+// whether or not the request holds a file.
+func TestClientPostUnencodableVariable(t *testing.T) {
+	t.Parallel()
 
-	t.Run("has no file in files", func(t *testing.T) {
-		t.Parallel()
+	tests := []struct {
+		name string
+		vars map[string]any
+	}{
+		{name: "a JSON request", vars: map[string]any{"field": make(chan struct{})}},
+		{
+			name: "a request with a file",
+			vars: map[string]any{
+				"field": make(chan struct{}),
+				"file":  graphql.Upload{Filename: "file.txt", File: strings.NewReader("content")},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		for _, fieldFiles := range [][]*graphql.Upload{nil, {}, {nil}} {
-			multipartFilesGroups, mapping, _ := parseMultipartFiles(map[string]any{"fieldFiles": fieldFiles})
+			client := NewClient(&captureHTTPClient{}, "https://example.com/graphql", nil)
 
-			require.Empty(t, mapping)
-			require.Empty(t, multipartFilesGroups)
-		}
-	})
-
-	t.Run("keeps a nil list of files", func(t *testing.T) {
-		t.Parallel()
-
-		_, _, varsMutated := parseMultipartFiles(map[string]any{"fieldFiles": []*graphql.Upload(nil)})
-
-		require.Equal(t, []*graphql.Upload(nil), varsMutated["fieldFiles"])
-	})
-
-	t.Run("does not modify the caller's vars", func(t *testing.T) {
-		t.Parallel()
-
-		upload := graphql.Upload{Filename: "file.txt", File: bytes.NewReader([]byte("content"))}
-		vars := map[string]any{
-			"field":      "val",
-			"fieldFile":  upload,
-			"fieldFiles": []*graphql.Upload{&upload},
-		}
-
-		_, _, varsForRequest := parseMultipartFiles(vars)
-
-		require.Nil(t, varsForRequest["fieldFile"])
-		require.Equal(t, upload, vars["fieldFile"], "the caller's map must keep the upload")
-		require.Equal(t, []*graphql.Upload{&upload}, vars["fieldFiles"], "the caller's map must keep the uploads")
-	})
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, tt.vars)
+			require.ErrorContains(t, err, "encode: json: unsupported type: chan struct {}")
+		})
+	}
 }
 
 type Number int64
@@ -2413,6 +2309,187 @@ func TestClientPostResendsUpload(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{"0": "AAA"}, uploadedFileContents(t, httpClient))
 	})
+}
+
+// productImageInput is an input with a required file, in the shape gqlgen generates.
+type productImageInput struct {
+	Order int            `json:"order"`
+	Image graphql.Upload `json:"image"`
+}
+
+// productInput is an input with files at several depths.
+type productInput struct {
+	Title    string               `json:"title"`
+	Preview  graphql.Upload       `json:"preview"`
+	Manual   *graphql.Upload      `json:"manual,omitempty"`
+	Images   []*productImageInput `json:"images"`
+	Variants map[string]any       `json:"variants,omitempty"`
+}
+
+// multipartFormFields reads the operations and map fields of the multipart request captured by httpClient.
+//
+// Arguments:
+//   - t: the running test
+//   - httpClient: the client that captured the request
+//
+// Returns:
+//   - string: the operations field
+//   - string: the map field
+//
+// Preconditions:
+//   - the captured request is a multipart form with one operations field and one map field
+//
+// Postconditions:
+//   - none
+func multipartFormFields(t *testing.T, httpClient *captureHTTPClient) (string, string) {
+	t.Helper()
+
+	_, params, err := mime.ParseMediaType(httpClient.contentType)
+	require.NoError(t, err)
+
+	form, err := multipart.NewReader(bytes.NewReader(httpClient.body), params["boundary"]).ReadForm(1 << 20)
+	require.NoError(t, err)
+	require.Len(t, form.Value["operations"], 1)
+	require.Len(t, form.Value["map"], 1)
+
+	return form.Value["operations"][0], form.Value["map"][0]
+}
+
+// TestClientPostNestedUpload verifies that a file is found wherever it is in the variables, not
+// only when the variable itself is an upload.
+func TestClientPostNestedUpload(t *testing.T) {
+	t.Parallel()
+
+	upload := func(content string) graphql.Upload {
+		return graphql.Upload{Filename: content + ".txt", File: strings.NewReader(content)}
+	}
+
+	// Each of these is used by one case only: the cases run in parallel and a file is not safe for concurrent use.
+	manual := upload("manual")
+	repeated := upload("repeated")
+
+	tests := []struct {
+		name             string
+		vars             map[string]any
+		wantVariables    string
+		wantMap          string
+		wantFileContents map[string]string
+	}{
+		{
+			name: "a field of an input",
+			vars: map[string]any{
+				"input": productImageInput{Order: 1, Image: upload("image")},
+			},
+			wantVariables:    `{"input":{"order":1,"image":null}}`,
+			wantMap:          `{"0":["variables.input.image"]}`,
+			wantFileContents: map[string]string{"0": "image"},
+		},
+		{
+			name: "fields of inputs in a list",
+			vars: map[string]any{
+				"images": []*productImageInput{
+					{Order: 1, Image: upload("first")},
+					{Order: 2, Image: upload("second")},
+				},
+			},
+			wantVariables: `{"images":[{"order":1,"image":null},{"order":2,"image":null}]}`,
+			wantMap:       `{"0":["variables.images.0.image"],"1":["variables.images.1.image"]}`,
+			wantFileContents: map[string]string{
+				"0": "first",
+				"1": "second",
+			},
+		},
+		{
+			name: "files at several depths of an input",
+			vars: map[string]any{
+				"input": &productInput{
+					Title:   "title",
+					Preview: upload("preview"),
+					Manual:  &manual,
+					Images:  []*productImageInput{{Order: 1, Image: upload("image")}},
+					Variants: map[string]any{
+						"red": productImageInput{Order: 2, Image: upload("red")},
+					},
+				},
+				"title": "title",
+			},
+			wantVariables: `{"input":{"title":"title","preview":null,"manual":null,` +
+				`"images":[{"order":1,"image":null}],"variants":{"red":{"order":2,"image":null}}},"title":"title"}`,
+			wantMap: `{"0":["variables.input.preview"],"1":["variables.input.manual"],` +
+				`"2":["variables.input.images.0.image"],"3":["variables.input.variants.red.image"]}`,
+			wantFileContents: map[string]string{
+				"0": "preview",
+				"1": "manual",
+				"2": "image",
+				"3": "red",
+			},
+		},
+		{
+			name: "a list of upload values",
+			vars: map[string]any{
+				"files": []graphql.Upload{upload("first"), upload("second")},
+			},
+			wantVariables: `{"files":[null,null]}`,
+			wantMap:       `{"0":["variables.files.0"],"1":["variables.files.1"]}`,
+			wantFileContents: map[string]string{
+				"0": "first",
+				"1": "second",
+			},
+		},
+		{
+			name: "a list of lists of uploads, with the same upload twice",
+			vars: map[string]any{
+				"files": [][]*graphql.Upload{{&repeated, nil}, {&repeated}},
+			},
+			wantVariables: `{"files":[[null,null],[null]]}`,
+			wantMap:       `{"0":["variables.files.0.0"],"1":["variables.files.1.0"]}`,
+			wantFileContents: map[string]string{
+				"0": "repeated",
+				"1": "repeated",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			httpClient := &captureHTTPClient{}
+			client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+			err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, tt.vars)
+			require.NoError(t, err)
+
+			operations, mapping := multipartFormFields(t, httpClient)
+			require.JSONEq(t,
+				`{"query":"mutation { upload }","variables":`+tt.wantVariables+`,"operationName":"Upload"}`,
+				operations,
+			)
+			require.JSONEq(t, tt.wantMap, mapping)
+			require.Equal(t, tt.wantFileContents, uploadedFileContents(t, httpClient))
+		})
+	}
+}
+
+// TestClientPostNestedUploadWithoutFile verifies that an input whose uploads hold no file is sent
+// as a JSON request, with null for each of them.
+func TestClientPostNestedUploadWithoutFile(t *testing.T) {
+	t.Parallel()
+
+	httpClient := &captureHTTPClient{}
+	client := NewClient(httpClient, "https://example.com/graphql", nil)
+
+	vars := map[string]any{
+		"input": productInput{Title: "title", Images: []*productImageInput{{Order: 1}}},
+	}
+
+	err := client.Post(context.Background(), "Upload", "mutation { upload }", &fakeRes{}, vars)
+	require.NoError(t, err)
+	require.Equal(t, "application/json; charset=utf-8", httpClient.contentType)
+	require.JSONEq(t,
+		`{"query":"mutation { upload }","variables":{"input":{"title":"title","preview":null,`+
+			`"images":[{"order":1,"image":null}]}},"operationName":"Upload"}`,
+		string(httpClient.body),
+	)
 }
 
 // gqlIDs is a named slice implementing graphql.Marshaler, in the shape gqlgen generates for ID list scalars.
