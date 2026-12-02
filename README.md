@@ -23,12 +23,7 @@ For migration steps from v0, see [MIGRATION.md](./MIGRATION.md).
 
 ## Requirements
 
-- Go 1.27 or later. Go 1.27 is not officially released yet, so gqlgenc uses the release candidate toolchain (go1.27rc1). Because go.mod specifies `toolchain go1.27rc1`, any `go` command from Go 1.21 onward downloads the required toolchain automatically. To install it manually:
-
-```shell
-go install golang.org/dl/go1.27rc1@latest
-go1.27rc1 download
-```
+- Go 1.27 or later. Because go.mod specifies `toolchain go1.27.4`, any `go` command from Go 1.21 onward downloads the required toolchain automatically.
 
 ## Installation
 
@@ -38,7 +33,7 @@ go install github.com/Yamashou/gqlgenc/v3@latest
 go get -tool github.com/Yamashou/gqlgenc/v3@latest
 ```
 
-> The `toolchain go1.27rc1` directive in gqlgenc's go.mod resolves the toolchain automatically. Once Go 1.27 is officially released, the `toolchain` directive will no longer be necessary.
+> The `toolchain go1.27.4` directive in gqlgenc's go.mod resolves the toolchain automatically.
 
 ## Usage
 
@@ -998,7 +993,7 @@ This table shows how to achieve genqlient's configuration options and `@genqlien
 |---|---|---|
 | `pointer: true` | Make a field `*T` (nullable) | Schema-side `@goField(omittable: true)` / type specification in `bind.type`. Per-query specification is not possible (schema-driven) |
 | `omitempty: true` | omitempty in the json tag | json/v2's `omitzero` (gqlgenc always adds it to nullable fields of models) |
-| `bind: "..."` | Bind a field/fragment to a specific Go type | `@goField(type: "...")` on the schema side; on the query side, `@goFragment(type: "...")` on a fragment definition/field |
+| `bind: "..."` | Bind a field/fragment to a specific Go type | On the query side, `@goFragment(type: "...")` on a fragment definition/field, or `bind.type` for the field's GraphQL type. `@goField(type: "...")` on the schema side applies only to the Input types that modelgen generates, not to response types |
 | `alias: ...` | Rename a field of the response type | Use a GraphQL alias in the query (`foo: bar`) |
 | `flatten` | Omit the intermediate fragment type and embed | Fragment spreads are generated as named fields (access with `t.<FragmentName>.<Field>`)|
 | `struct: true` | Generate an anonymous struct instead of a named type | Not supported (the generation scheme is fixed by convention) |

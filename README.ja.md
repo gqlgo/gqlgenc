@@ -23,12 +23,7 @@ v0 からの移行手順は [MIGRATION.md](./MIGRATION.md) を参照してくだ
 
 ## 動作要件
 
-- Go 1.27 以上。Go 1.27 はまだ正式リリースされていないため、リリース候補版のツールチェーン（go1.27rc1）を使用します。go.mod に `toolchain go1.27rc1` を指定しているため、Go 1.21 以降の `go` コマンドであれば必要なツールチェーンは自動でダウンロードされます。手動でインストールする場合:
-
-```shell
-go install golang.org/dl/go1.27rc1@latest
-go1.27rc1 download
-```
+- Go 1.27 以上。go.mod に `toolchain go1.27.4` を指定しているため、Go 1.21 以降の `go` コマンドであれば必要なツールチェーンは自動でダウンロードされます。
 
 ## インストール
 
@@ -38,7 +33,7 @@ go install github.com/Yamashou/gqlgenc/v3@latest
 go get -tool github.com/Yamashou/gqlgenc/v3@latest
 ```
 
-> ツールチェーンは gqlgenc の go.mod の `toolchain go1.27rc1` 指定により自動で解決されます。Go 1.27 が正式リリースされたら `toolchain` 指定は不要になります。
+> ツールチェーンは gqlgenc の go.mod の `toolchain go1.27.4` 指定により自動で解決されます。
 
 ## 使い方
 
@@ -998,7 +993,7 @@ genqlient の設定オプションや `@genqlient` ディレクティブを、gq
 |---|---|---|
 | `pointer: true` | フィールドを `*T`（nullable）に | スキーマ側 `@goField(omittable: true)` / `bind.type` の型指定。クエリ単位の指定は不可（スキーマ駆動） |
 | `omitempty: true` | json タグに omitempty | json/v2 の `omitzero`（gqlgenc が model の nullable フィールドに常に付与） |
-| `bind: "..."` | フィールド/フラグメントを特定 Go 型にバインド | スキーマ側は `@goField(type: "...")`、クエリ側はフラグメント定義/フィールドに `@goFragment(type: "...")` |
+| `bind: "..."` | フィールド/フラグメントを特定 Go 型にバインド | クエリ側はフラグメント定義/フィールドに `@goFragment(type: "...")`、またはフィールドの GraphQL の型を `bind.type` でバインドする。スキーマ側の `@goField(type: "...")` は modelgen が生成する Input の型にだけ効き、応答の型には効かない |
 | `alias: ...` | レスポンス型のフィールド名変更 | クエリで GraphQL の alias を使う（`foo: bar`） |
 | `flatten` | フラグメントの中間型を省略して埋め込み | フラグメントスプレッドは名前付きフィールドとして生成（`t.<フラグメント名>.<フィールド>` でアクセス）|
 | `struct: true` | 名前付き型でなく無名構造体を生成 | 非対応（生成方式は規約で固定） |

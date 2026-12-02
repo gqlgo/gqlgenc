@@ -6,7 +6,7 @@ v1.0.0-alpha1 is a complete rewrite of v0.x. See [CHANGELOG.md](./CHANGELOG.md) 
 
 ## 1. Requirements and module path
 
-- Go 1.27 or later is required (`encoding/json/v2` and generic methods became official in Go 1.27). Until Go 1.27 is officially released, the `toolchain go1.27rc1` line in go.mod lets the `go` command of Go 1.21 or later resolve the toolchain automatically
+- Go 1.27 or later is required (`encoding/json/v2` and generic methods became official in Go 1.27). The `toolchain go1.27.4` line in go.mod lets the `go` command of Go 1.21 or later resolve the toolchain automatically
 - Change the import path from `github.com/Yamashou/gqlgenc` to `github.com/Yamashou/gqlgenc/v3`
 
 ## 2. Configuration file (.gqlgenc.yml)

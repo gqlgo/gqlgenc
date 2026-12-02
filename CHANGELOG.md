@@ -8,7 +8,7 @@ For migration steps from v0, see [MIGRATION.md](./MIGRATION.md).
 
 ### Requirements
 
-- Go 1.27 or later is required (`encoding/json/v2` and generic methods become stable in Go 1.27). Until Go 1.27 is officially released, the `toolchain go1.27rc1` directive in go.mod lets the `go` command of Go 1.21 or later resolve the toolchain automatically
+- Go 1.27 or later is required (`encoding/json/v2` and generic methods are stable in Go 1.27). The `toolchain go1.27.4` directive in go.mod lets the `go` command of Go 1.21 or later resolve the toolchain automatically
 - The module path has changed from `github.com/Yamashou/gqlgenc` to `github.com/Yamashou/gqlgenc/v3`
 
 ### Breaking Changes
@@ -84,7 +84,7 @@ To make the mapping between GraphQL queries and Go types consistent, the generat
 4. Fragments are always non-optional (non-pointer)
 5. Inline fragments are also generated as standalone named types. The type name is `ParentTypeName_TypeCondition` (e.g. `UserOperation_User_User`)
 6. Inline fragment types are exported. Because they are named types, callers can construct values without writing json tags (with anonymous structs, Go's type identity rules required a literal that matched even the tags)
-7. An inline fragment becomes a pointer field named after the type condition, and holds a value only when the response's `__typename` matches the type condition (nil otherwise). Because `__typename` is used for discrimination, select `__typename` in your query
+7. An inline fragment becomes a pointer field named after the type condition, and holds a value only when the response's `__typename` matches the type condition (nil otherwise). gqlgenc adds `__typename` automatically to selection sets that contain inline fragments, so you do not need to select it in your query
 8. Query response types are generated as exported types (type names are underscore-separated, e.g. `GetUser_User`)
 9. Whether a field is optional (a pointer) follows the NonNull definition in the GraphQL schema. List elements of object types are always pointers
 10. Fields with `@skip(if:)` / `@include(if:)` are generated as pointers (nullable) even if the schema says non-null. They may be missing from the response depending on the condition, so this lets a missing field be represented as `nil`; `@skip` / `@include` are kept in the query sent to the server
@@ -122,6 +122,7 @@ type UserOperation struct {
 type UserOperation_User struct {
 	User          *UserOperation_User_User `json:"-"`
 	UserFragment1 UserFragment1            `json:"-"`
+	Typename      string                   `json:"__typename"`
 }
 
 type UserOperation_User_User struct {
@@ -219,7 +220,7 @@ type UserOperation_User_User struct {
 
 #### Support for the @goField directive
 
-- A custom Go type specified with `@goField(type: "...")` in the schema is also applied to fields of query response types
+- A custom Go type specified with `@goField(type: "...")` in the schema is applied to fields of the Input types that modelgen generates. It is not applied to fields of query response types, which use the Go type of the field's GraphQL type
 
 #### @goFragment binding in queries
 
@@ -325,6 +326,6 @@ Generated union decoding buffers values and re-tokenizes them for the plain path
 ### Remaining Work at the Alpha Release
 
 - Improve README.md
-- Documentation explaining the code generation template (template.tmpl)
+- Documentation explaining how querygen and clientgen write the generated code (they no longer use templates)
 - Improve code comments
 - Reference tests through Examples
