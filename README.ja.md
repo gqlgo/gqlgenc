@@ -993,7 +993,7 @@ genqlient の設定オプションや `@genqlient` ディレクティブを、gq
 |---|---|---|
 | `pointer: true` | フィールドを `*T`（nullable）に | スキーマ側 `@goField(omittable: true)` / `bind.type` の型指定。クエリ単位の指定は不可（スキーマ駆動） |
 | `omitempty: true` | json タグに omitempty | json/v2 の `omitzero`（gqlgenc が model の nullable フィールドに常に付与） |
-| `bind: "..."` | フィールド/フラグメントを特定 Go 型にバインド | クエリ側はフラグメント定義/フィールドに `@goFragment(type: "...")`、またはフィールドの GraphQL の型を `bind.type` でバインドする。スキーマ側の `@goField(type: "...")` は modelgen が生成する Input の型にだけ効き、応答の型には効かない |
+| `bind: "..."` | フィールド/フラグメントを特定 Go 型にバインド | スキーマ側は `@goField(type: "...")`（選択セットの無いフィールド。型の文字列がフィールドの Go の型そのもので、`*`・`[]` も書く）、クエリ側はフラグメント定義/フィールドに `@goFragment(type: "...")` |
 | `alias: ...` | レスポンス型のフィールド名変更 | クエリで GraphQL の alias を使う（`foo: bar`） |
 | `flatten` | フラグメントの中間型を省略して埋め込み | フラグメントスプレッドは名前付きフィールドとして生成（`t.<フラグメント名>.<フィールド>` でアクセス）|
 | `struct: true` | 名前付き型でなく無名構造体を生成 | 非対応（生成方式は規約で固定） |

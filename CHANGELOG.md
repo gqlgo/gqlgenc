@@ -220,7 +220,7 @@ type UserOperation_User_User struct {
 
 #### Support for the @goField directive
 
-- A custom Go type specified with `@goField(type: "...")` in the schema is applied to fields of the Input types that modelgen generates. It is not applied to fields of query response types, which use the Go type of the field's GraphQL type
+- A custom Go type specified with `@goField(type: "...")` in the schema is applied both to fields of the Input types that modelgen generates and to leaf fields (scalars and enums without a selection set) of query response types. As in gqlgen, the type string is the whole Go type of the field: write `*` for a nullable field and `[]` for a list (e.g. `"*example.com/domain.UserID"`). Fields with a selection set keep the generated response type
 
 #### @goFragment binding in queries
 

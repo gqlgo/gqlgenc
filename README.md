@@ -993,7 +993,7 @@ This table shows how to achieve genqlient's configuration options and `@genqlien
 |---|---|---|
 | `pointer: true` | Make a field `*T` (nullable) | Schema-side `@goField(omittable: true)` / type specification in `bind.type`. Per-query specification is not possible (schema-driven) |
 | `omitempty: true` | omitempty in the json tag | json/v2's `omitzero` (gqlgenc always adds it to nullable fields of models) |
-| `bind: "..."` | Bind a field/fragment to a specific Go type | On the query side, `@goFragment(type: "...")` on a fragment definition/field, or `bind.type` for the field's GraphQL type. `@goField(type: "...")` on the schema side applies only to the Input types that modelgen generates, not to response types |
+| `bind: "..."` | Bind a field/fragment to a specific Go type | `@goField(type: "...")` on the schema side (leaf fields; the type string is the whole Go type, including `*` / `[]`); on the query side, `@goFragment(type: "...")` on a fragment definition/field |
 | `alias: ...` | Rename a field of the response type | Use a GraphQL alias in the query (`foo: bar`) |
 | `flatten` | Omit the intermediate fragment type and embed | Fragment spreads are generated as named fields (access with `t.<FragmentName>.<Field>`)|
 | `struct: true` | Generate an anonymous struct instead of a named type | Not supported (the generation scheme is fixed by convention) |

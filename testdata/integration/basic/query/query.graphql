@@ -64,6 +64,7 @@ query UserOperation($articleId: ID!, $metadataId: ID!, $size: Int = 100, $userId
     }
   }
   optionalUser {
+    id
     name
     email
   }

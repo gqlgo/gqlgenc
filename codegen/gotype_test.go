@@ -643,6 +643,123 @@ func TestGoTypeGenerator_possibleTypeNames(t *testing.T) {
 	}
 }
 
+func TestGoTypeGenerator_goFieldType(t *testing.T) {
+	t.Parallel()
+
+	schema := gqlparser.MustLoadSchema(&graphql.Source{Input: `
+		directive @goField(type: String) on FIELD_DEFINITION
+		type Query {
+			user: User
+		}
+		type User {
+			id: ID! @goField(type: "time.Duration")
+			name: String! @goField(type: "string")
+			tags: [String!] @goField(type: "*[]string")
+			meta: String @goField(type: "map[string]any")
+			unknownPredeclared: String @goField(type: "nosuch")
+			notAType: String @goField(type: "true")
+			plain: String
+			friend: User @goField(type: "string")
+		}
+	`})
+
+	type args struct {
+		fieldName    string
+		selectionSet graphql.SelectionSet
+	}
+
+	type want struct {
+		goType string
+		ok     bool
+		err    error
+	}
+
+	tests := []struct {
+		name string
+		args args
+		want want
+	}{
+		{
+			// A type in another package is resolved through the binder, as is, without the pointer for nullability
+			name: "returns the Go type of import/path.TypeName for a leaf field",
+			args: args{fieldName: "id"},
+			want: want{goType: "time.Duration", ok: true},
+		},
+		{
+			// A name without "." is a predeclared Go type
+			name: "returns a predeclared Go type for a name without a package",
+			args: args{fieldName: "name"},
+			want: want{goType: "string", ok: true},
+		},
+		{
+			// As in gqlgen, "*" and "[]" in the type string make a pointer and a slice, and the GraphQL list and
+			// nullability are not added on top
+			name: "builds pointers and slices from the type string",
+			args: args{fieldName: "tags"},
+			want: want{goType: "*[]string", ok: true},
+		},
+		{
+			name: "returns map[string]any as is",
+			args: args{fieldName: "meta"},
+			want: want{goType: "map[string]any", ok: true},
+		},
+		{
+			name: "records an error for a name without a package that is not a predeclared type",
+			args: args{fieldName: "unknownPredeclared"},
+			want: want{ok: false, err: cmpopts.AnyError},
+		},
+		{
+			// true is a predeclared constant, not a type
+			name: "records an error for a predeclared name that is not a type",
+			args: args{fieldName: "notAType"},
+			want: want{ok: false, err: cmpopts.AnyError},
+		},
+		{
+			name: "does not apply to a field without @goField",
+			args: args{fieldName: "plain"},
+			want: want{ok: false},
+		},
+		{
+			// A field with a selection set keeps the generated response type, because the selected fields decide its shape
+			name: "does not apply to a field with a selection set",
+			args: args{
+				fieldName:    "friend",
+				selectionSet: graphql.SelectionSet{&graphql.Field{Name: "name", Alias: "name"}},
+			},
+			want: want{ok: false},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := NewGoTypeGenerator(&config.Config{}, schema, nil, typebind.New())
+			sel := &graphql.Field{
+				Name:         tt.args.fieldName,
+				Alias:        tt.args.fieldName,
+				Definition:   schema.Types["User"].Fields.ForName(tt.args.fieldName),
+				SelectionSet: tt.args.selectionSet,
+			}
+			got, ok := g.goFieldType(sel)
+
+			if diff := cmp.Diff(tt.want.err, g.err, cmpopts.EquateErrors()); diff != "" {
+				t.Errorf("error diff(-want +got): %s", diff)
+			}
+			if diff := cmp.Diff(tt.want.ok, ok); diff != "" {
+				t.Errorf("ok diff(-want +got): %s", diff)
+			}
+			gotType := ""
+			if got != nil {
+				gotType = got.String()
+			}
+			if diff := cmp.Diff(tt.want.goType, gotType); diff != "" {
+				t.Errorf("goType diff(-want +got): %s", diff)
+			}
+		})
+	}
+}
+
 func TestFields_checkGoNameCollision(t *testing.T) {
 	t.Parallel()
 

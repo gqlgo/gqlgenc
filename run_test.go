@@ -53,6 +53,8 @@ func Test_IntegrationTest_NoModelGen(t *testing.T) {
 				file: "./want/query_gen.go.txt",
 				userOperation: &domain.UserOperation{
 					OptionalUser: &domain.UserOperation_OptionalUser{
+						// User.id has @goField(type: ...UserID) in the schema, so the response field is domain.UserID
+						ID:    domain.UserID("2"),
 						Name:  "Sam Smith",
 						Email: "sam.smith@example.com",
 					},

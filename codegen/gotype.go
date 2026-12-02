@@ -467,6 +467,9 @@ func (g *GoTypeGenerator) newField(parentTypeName string, selection graphql.Sele
 		var t gotypes.Type
 		if baseType, _, ok := g.boundGoType(sel.Directives); ok {
 			typeKind, t = Scalar, g.newObjectGoType(baseType, sel.Definition.Type)
+		} else if fieldType, ok := g.goFieldType(sel); ok {
+			// A leaf field whose schema definition has @goField(type:) uses that Go type, as gqlgen's models do.
+			typeKind, t = Scalar, fieldType
 		} else {
 			typeKind, t = g.newTypeKindAndGoType(parentTypeName, sel)
 		}
@@ -1021,6 +1024,91 @@ const (
 	goFragmentDirectiveName = "goFragment"
 	goFragmentArgType       = "type"
 )
+
+// goFieldDirectiveName / goFieldArgType are the names in the schema's @goField(type:).
+const (
+	goFieldDirectiveName = "goField"
+	goFieldArgType       = "type"
+)
+
+// goFieldType returns the Go type given by @goField(type:) on the schema definition of a leaf field (a scalar or
+// enum field without a selection set).
+//
+// The type string is used as the whole Go type of the field, with the same rules as gqlgen's modelgen: a leading
+// "*" makes a pointer, a leading "[]" makes a slice, a name without "." is a predeclared type (e.g. "string"), and
+// "import/path.TypeName" is a type in that package. The nullability and list structure of the GraphQL type are not
+// added, so write them in the type string (e.g. "*example.com/domain.UserID" for a nullable field).
+//
+// Return values:
+//   - gotypes.Type: the Go type of the field
+//   - bool: true if the field is a leaf with @goField(type:) and the type was resolved. When the type cannot be
+//     resolved, the error is passed to setErr and false is returned
+func (g *GoTypeGenerator) goFieldType(sel *graphql.Field) (gotypes.Type, bool) {
+	if len(sel.SelectionSet) != 0 || sel.Definition == nil {
+		return nil, false
+	}
+
+	directive := sel.Definition.Directives.ForName(goFieldDirectiveName)
+	if directive == nil {
+		return nil, false
+	}
+
+	arg := directive.Arguments.ForName(goFieldArgType)
+	if arg == nil {
+		return nil, false
+	}
+
+	value, err := arg.Value.Value(nil)
+	if err != nil {
+		g.setErr(fmt.Errorf("@goField on %s: %w", sel.Name, err))
+		return nil, false
+	}
+
+	typeString, ok := value.(string)
+	if !ok || typeString == "" {
+		g.setErr(fmt.Errorf("@goField on %s: type argument must be a non-empty string", sel.Name))
+		return nil, false
+	}
+
+	goType, err := g.goTypeFromString(typeString)
+	if err != nil {
+		g.setErr(fmt.Errorf("@goField on %s: failed to resolve %q: %w", sel.Name, typeString, err))
+		return nil, false
+	}
+
+	return goType, true
+}
+
+// goTypeFromString resolves a Go type string in the form gqlgen's @goField(type:) accepts ("*T", "[]T",
+// a predeclared type name, or "import/path.TypeName").
+func (g *GoTypeGenerator) goTypeFromString(typeString string) (gotypes.Type, error) {
+	switch {
+	case strings.HasPrefix(typeString, "*"):
+		elem, err := g.goTypeFromString(typeString[1:])
+		if err != nil {
+			return nil, err
+		}
+		return gotypes.NewPointer(elem), nil
+	case strings.HasPrefix(typeString, "[]"):
+		elem, err := g.goTypeFromString(typeString[2:])
+		if err != nil {
+			return nil, err
+		}
+		return gotypes.NewSlice(elem), nil
+	case !strings.Contains(typeString, "."):
+		obj := gotypes.Universe.Lookup(typeString)
+		if obj == nil {
+			// map[string]any and interface{} are not predeclared names; the binder resolves them.
+			return g.binder.FindType("", typeString)
+		}
+		if _, ok := obj.(*gotypes.TypeName); !ok {
+			return nil, fmt.Errorf("%q is not a Go type", typeString)
+		}
+		return obj.Type(), nil
+	default:
+		return g.binder.FindTypeFromName(typeString)
+	}
+}
 
 // goTypeName returns the unqualified name of the bound Go type (used as the field name).
 func goTypeName(t gotypes.Type) string {
