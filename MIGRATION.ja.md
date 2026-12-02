@@ -134,6 +134,17 @@ res, err := c.Post(ctx, query.GetUserOp, query.GetUserVars{ID: "user-1"})
 
 query オペレーションは `c.Get` で HTTP GET 実行もできます。`client.Operation` の `Kind` 型パラメータにより、`Get` に mutation を渡すとコンパイルエラーになります。
 
+v0 は、各 `<オペレーション名>Document` 定数からオペレーション名を引くマップ `DocumentOperationNames` も生成していました。v1 はこれを生成しません。代わりに `<オペレーション名>Op` の `Name`・`Document` フィールドを使ってください。
+
+```go
+// v0
+name := generated.DocumentOperationNames[generated.GetUserDocument]
+
+// v1
+name := query.GetUserOp.Name
+document := query.GetUserOp.Document
+```
+
 ## 5. Interceptor から http.RoundTripper へ
 
 v0 の `RequestInterceptor`:
@@ -297,7 +308,7 @@ type UserOperation_User_User struct {
 
 - nil スライスは `[]`、nil マップは `{}` として送信されます（v0 は `null`）。`null` で送り続けるには、`client.MarshalOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true))` を `NewClient` に渡してください（README.ja.md の「[variables のエンコード](./README.ja.md#variables-のエンコードmarshaloptions)」）。1 つのフィールドだけなら、ポインタ型（nil の `*[]T`）も `null` で送られます。struct tag の `format:emitnull` は標準ライブラリの `encoding/json/v2` では使えず、付けるとエンコードに失敗します
 - undefined / null / 値の3状態を `graphql.Omittable` + `omitzero` で表現できるようになりました（nullable な変数・input フィールド）
-- クエリドキュメントはミニファイされて送信されます
+- クエリドキュメントはミニファイされて送信されます。生成する `<オペレーション名>Document` 定数（と `<オペレーション名>Op.Document`）そのものが 1 行になり、v0 の定数にあった改行とタブのインデントを持ちません（例: `query GetUser($id: ID!) { user(id: $id) { id } }`）。リクエストの Body やドキュメントを、v0 の出力から写した文字列と比べるテストは、期待値を 1 行の形に書き直してください
 - `Accept` ヘッダーで `application/graphql-response+json` をネゴシエーションします
 - `graphql.Upload` はネストした input やリスト内でも自動で multipart になります
 - `MarshalGQL`・`UnmarshalGQL`（gqlgen の `graphql.Marshaler`・`graphql.Unmarshaler` と `MarshalGQLContext`）は呼ばれなくなりました。v0 は変数を `MarshalJSON` より `MarshalGQL` を優先してエンコードし、応答を `UnmarshalGQL` でデコードしていました。v1 は json/v2 だけでエンコード・デコードし、`MarshalJSON`・`UnmarshalJSON`、`MarshalText`・`UnmarshalText`、または型の既定のエンコードを使います。`bind.type.packages` や `bind.type.named` で bind した独自スカラーのうち、`MarshalGQL` が JSON のエンコードと違う値を書く型は、JSON のエンコードの値で送られ、その型へデコードする応答も変換されません。たとえば `MarshalGQL` で Go の値 `"product-create"` を enum 値 `"PRODUCT_CREATE"` に写す `type Topic string` は、`"product-create"` で送られ、応答の `"PRODUCT_CREATE"` はそのままデコードされます。このような型には、`MarshalGQL`・`UnmarshalGQL` と同じ値を読み書きする `MarshalJSON`・`UnmarshalJSON` を実装してください。gqlgen が生成する enum は `MarshalJSON`・`UnmarshalJSON` を持つため、変更は要りません
