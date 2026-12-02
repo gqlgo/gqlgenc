@@ -5,7 +5,6 @@ import (
 	json "encoding/json/v2"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 
@@ -96,12 +95,9 @@ func TestNewPostRequest(t *testing.T) {
 			if contentType := req.Header.Get("Content-Type"); contentType != "application/json;charset=utf-8" {
 				t.Errorf("Expected Content-Type %s, but got %s", "application/json;charset=utf-8", contentType)
 			}
-			acceptValues := req.Header.Values("Accept")
-			if !slices.Contains(acceptValues, "application/graphql-response+json;charset=utf-8") {
-				t.Errorf("Accept header should contain application/graphql-response+json;charset=utf-8")
-			}
-			if !slices.Contains(acceptValues, "application/json;charset=utf-8") {
-				t.Errorf("Accept header should contain application/json;charset=utf-8")
+			// The value the GraphQL over HTTP specification recommends when the server's support is unknown
+			if diff := cmp.Diff([]string{"application/graphql-response+json, application/json;q=0.9"}, req.Header.Values("Accept")); diff != "" {
+				t.Errorf("Accept diff(-want +got): %s", diff)
 			}
 
 			// Check the request body

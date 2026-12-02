@@ -16,18 +16,20 @@ import (
 var errUploadInGetRequest = errors.New("variables contain graphql.Upload, which a GET request cannot send; use Post")
 
 const (
-	contentTypeJSON       = "application/json;charset=utf-8"
-	acceptGraphQLResponse = "application/graphql-response+json;charset=utf-8"
+	contentTypeJSON = "application/json;charset=utf-8"
+	// acceptGraphQLOverHTTP is the Accept value the GraphQL over HTTP specification recommends when the client does
+	// not know whether the server supports application/graphql-response+json: it prefers that media type and accepts
+	// plain JSON with a lower weight (https://http-spec.graphql.org/September2026/#sec-Accept).
+	acceptGraphQLOverHTTP = "application/graphql-response+json, application/json;q=0.9"
 
 	headerContentType = "Content-Type"
 	headerAccept      = "Accept"
 )
 
-// acceptHeaderValues returns the media types the client accepts. It prefers the GraphQL-over-HTTP media type
-// (application/graphql-response+json) and falls back to plain JSON. It returns a new slice on every call, so
+// acceptHeaderValues returns the Accept header values the client sends. It returns a new slice on every call, so
 // storing it in an http.Header does not share mutable state.
 func acceptHeaderValues() []string {
-	return []string{acceptGraphQLResponse, contentTypeJSON}
+	return []string{acceptGraphQLOverHTTP}
 }
 
 // request represents an outgoing GraphQL request.

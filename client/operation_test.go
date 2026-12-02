@@ -137,7 +137,7 @@ func TestPost(t *testing.T) {
 				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type":  []string{"application/json;charset=utf-8"},
-					"Accept":        []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
+					"Accept":        []string{"application/graphql-response+json, application/json;q=0.9"},
 					"Authorization": []string{"Bearer token"},
 					"X-Request-Id":  []string{"req-1"},
 				},
@@ -164,7 +164,7 @@ func TestPost(t *testing.T) {
 				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type": []string{"application/json"},
-					"Accept":       []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
+					"Accept":       []string{"application/graphql-response+json, application/json;q=0.9"},
 				},
 				user: &user{Name: "John Doe"},
 			},
@@ -184,7 +184,7 @@ func TestPost(t *testing.T) {
 				requestBody: `{"query":"query GetUser($id: ID!) { user(id: $id) { name } }","variables":{"id":"1","size":null,"roles":[],"filter":{}},"operationName":"GetUser"}`,
 				header: http.Header{
 					"Content-Type": []string{"application/json;charset=utf-8"},
-					"Accept":       []string{"application/graphql-response+json;charset=utf-8", "application/json;charset=utf-8"},
+					"Accept":       []string{"application/graphql-response+json, application/json;q=0.9"},
 				},
 				user: &user{Name: "John Doe"},
 			},

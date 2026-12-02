@@ -644,7 +644,7 @@ res, err := PostWithInterceptors(ctx, c, query.GetUserOp, query.GetUserVars{ID: 
 
 - HTTP POST で送信する
 - `Content-Type: application/json;charset=utf-8`
-- `Accept: application/graphql-response+json;charset=utf-8` と `application/json;charset=utf-8`
+- `Accept: application/graphql-response+json, application/json;q=0.9`（サーバの対応が分からないときに GraphQL over HTTP 仕様が推奨する値）
 - ボディは `{"query": ..., "variables": ..., "operationName": ...}` を json/v2 でエンコードしたもの
 
 GET で実行する場合（`Get` メソッド）は [GraphQL-over-HTTP 仕様](https://graphql.github.io/graphql-over-http/draft/)に従い、`query` / `operationName` / `variables`（JSON 文字列）を URL のクエリ文字列にエンコードします。ボディは持たないため `Content-Type` は付けず、`graphql.Upload` を含む variables はエラーになります（`graphql.Omittable` に包んだ Upload も同じ）。CDN やプロキシでのキャッシュに有効ですが、大きなクエリ・変数は URL 長制限に注意してください。

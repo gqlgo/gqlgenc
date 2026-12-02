@@ -165,7 +165,7 @@ type UserOperation_User_User struct {
 
 #### Support for application/graphql-response+json
 
-- The request's `Accept` header sends `application/graphql-response+json;charset=utf-8` and `application/json;charset=utf-8`, supporting the response format of the GraphQL over HTTP specification
+- The request's `Accept` header sends `application/graphql-response+json, application/json;q=0.9`, the value the GraphQL over HTTP specification recommends when the client does not know whether the server supports the new media type
 - With the traditional `application/json` format, there is no guarantee that a non-2xx body is a GraphQL response, so servers had to always return 200 OK, even for validation errors. With `application/graphql-response+json`, a spec-compliant server can return appropriate HTTP status codes, such as 400 for parse and validation errors and 401 for authentication errors
 - Because errors are expressed through HTTP status codes, intermediate layers that do not know GraphQL, such as load balancers and APM, can observe error rates, and retries and cache control work correctly based on status codes (this also prevents accidents where error responses are cached by a CDN as successes)
 - A non-2xx response with `Content-Type: application/graphql-response+json` is guaranteed to be a legitimate response produced by the GraphQL server itself, so its body can be parsed safely, distinguished from error pages produced by proxies or LBs. Response parsing attempts to parse the body regardless of the status code, so when a spec-compliant server returns 400 + `errors`, `ErrorResponse` holds both `NetworkError` and `GqlErrors`, and each can be extracted with `errors.As`

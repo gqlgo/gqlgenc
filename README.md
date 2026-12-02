@@ -644,7 +644,7 @@ The two layers can be combined: pass `withInterceptors(...)` to `NewClient` for 
 
 - Sent with HTTP POST
 - `Content-Type: application/json;charset=utf-8`
-- `Accept: application/graphql-response+json;charset=utf-8` and `application/json;charset=utf-8`
+- `Accept: application/graphql-response+json, application/json;q=0.9` (the value the GraphQL over HTTP specification recommends when the server's support is unknown)
 - The body is `{"query": ..., "variables": ..., "operationName": ...}` encoded with json/v2
 
 When executing with GET (the `Get` method), gqlgenc follows the [GraphQL-over-HTTP specification](https://graphql.github.io/graphql-over-http/draft/) and encodes `query` / `operationName` / `variables` (a JSON string) into the URL query string. There is no body, so no `Content-Type` is set, and variables that contain `graphql.Upload` cause an error (the same applies to an Upload wrapped in `graphql.Omittable`). GET is useful for caching at CDNs and proxies, but watch out for URL length limits with large queries and variables.
