@@ -1099,14 +1099,22 @@ func (g *GoTypeGenerator) goTypeFromString(typeString string) (gotypes.Type, err
 		obj := gotypes.Universe.Lookup(typeString)
 		if obj == nil {
 			// map[string]any and interface{} are not predeclared names; the binder resolves them.
-			return g.binder.FindType("", typeString)
+			goType, err := g.binder.FindType("", typeString)
+			if err != nil {
+				return nil, fmt.Errorf("find type %q: %w", typeString, err)
+			}
+			return goType, nil
 		}
 		if _, ok := obj.(*gotypes.TypeName); !ok {
 			return nil, fmt.Errorf("%q is not a Go type", typeString)
 		}
 		return obj.Type(), nil
 	default:
-		return g.binder.FindTypeFromName(typeString)
+		goType, err := g.binder.FindTypeFromName(typeString)
+		if err != nil {
+			return nil, fmt.Errorf("find type %q: %w", typeString, err)
+		}
+		return goType, nil
 	}
 }
 
