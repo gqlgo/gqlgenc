@@ -1,0 +1,24 @@
+# An operation name starting with a lowercase letter
+query getUser($id: ID!) {
+  user(id: $id) {
+    id
+    name
+  }
+}
+
+# An operation name whose initialism becomes uppercase in Go (GetUserId → GetUserID)
+query GetUserId($id: ID!) {
+  user(id: $id) {
+    id
+    profile {
+      avatarUrl
+    }
+  }
+}
+
+# An operation name containing an underscore
+query get_user_name($id: ID!) {
+  user(id: $id) {
+    name
+  }
+}

@@ -1,0 +1,17 @@
+# The type of fragment Q_Payload would overwrite Q_Payload, the type of operation Q's payload,
+# dropping message from Q's payload, so generation reports an error.
+fragment Q_Payload on Payload {
+  success
+}
+
+query Q {
+  payload {
+    message
+  }
+}
+
+query R {
+  payload {
+    ...Q_Payload
+  }
+}

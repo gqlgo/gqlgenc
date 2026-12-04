@@ -1,0 +1,75 @@
+schema {
+  query: Query
+}
+
+type Query {
+  # Takes an Input with an input / custom scalar / enum and returns an object
+  searchInput(input: SearchInput!): InputResult!
+  # Returns a union. Each member is selected with an inline fragment
+  searchNodes(filter: SearchFilter!): [SearchResult!]!
+  # Returns an interface
+  node(id: ID!): Node
+}
+
+# ---- Input / custom scalar / enum ----
+input SearchInput {
+  keyword: String!
+  status: Status!
+  page: PageInput
+  createdAfter: Timestamp
+  meta: Raw
+  # A nested input reachable only through a nested list. It is missed if the collector unwraps only one level
+  filters: [[FilterInput!]!]
+}
+
+input FilterInput {
+  field: String!
+  value: String!
+}
+
+input PageInput {
+  size: Int!
+}
+
+# A custom scalar bound to a Go type with bind.type.named (→ that type)
+scalar Timestamp
+# A custom scalar with no corresponding type (→ graphql.String)
+scalar Raw
+
+enum Status {
+  ACTIVE
+  INACTIVE
+}
+
+type InputResult {
+  total: Int!
+  status: Status!
+}
+
+# ---- interface / union ----
+interface Node {
+  id: ID!
+}
+
+type User implements Node {
+  id: ID!
+  name: String!
+  kind: NodeKind!
+}
+
+type Post implements Node {
+  id: ID!
+  title: String!
+}
+
+union SearchResult = User | Post
+
+input SearchFilter {
+  keyword: String!
+  kind: NodeKind!
+}
+
+enum NodeKind {
+  USER
+  POST
+}

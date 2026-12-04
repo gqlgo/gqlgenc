@@ -1,0 +1,14 @@
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./domain/query_gen.go
+  client:
+    file: ./query/client_gen.go
+# Neither generate.model.file nor bind is set, so the input type SearchFilter is bound nowhere.
+# The leaf ok is bound as Boolean (built-in), so CreateGoTypes succeeds, and the missing binding surfaces
+# in CreateOperations (OperationGenerator), which resolves the variable SearchFilter.

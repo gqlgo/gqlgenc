@@ -1,0 +1,19 @@
+# Fixture for inline fragments and merging selections. It checks the following.
+#   - A type condition on an interface / union (... on Node) is filled for the __typename of each concrete type satisfying it
+#   - Types whose spelling changes when converted to a Go name (HttpError → HTTPError) can also be told apart by __typename
+#   - Selecting the same field, or inline fragments on the same type, several times does not drop subfields
+#   - When conditional and unconditional selections are merged, subfields only in the conditional selection become conditional
+#   - Even when only a conditional selection has inline fragments, __typename is generated as string
+#   - An inline fragment without a type condition (... { id }) is treated as a condition on the enclosing type
+#   - A variable with a default value can be omitted even if its type is non-null
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

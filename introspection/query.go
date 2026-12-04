@@ -1,6 +1,17 @@
 package introspection
 
-const Introspection = `query Query {
+// includeDeprecatedArgument is the argument that asks the server to also return deprecated members.
+const includeDeprecatedArgument = "(" + includeDeprecatedArgumentName + ": true)"
+
+// NewQuery builds the introspection query sent to a server with the given capabilities.
+// The operation name is Query.
+//
+// Precondition: the server supports every part that is true in capabilities.
+// If an unsupported part is used, the server rejects the query.
+// Postcondition: each optional field and argument is included in the query only when the corresponding
+// capability is true. NewQuery(Capabilities{}) equals Introspection.
+func NewQuery(capabilities Capabilities) string {
+	return `query Query {
       __schema {
         queryType { name }
         mutationType { name }
@@ -10,9 +21,10 @@ const Introspection = `query Query {
         }
         directives {
           name
-          description
+          description` + optional(capabilities.RepeatableDirective, `
+          isRepeatable`) + `
           locations
-          args {
+          args` + optional(capabilities.DirectiveArgumentDeprecation, includeDeprecatedArgument) + ` {
             ...InputValue
           }
         }
@@ -26,7 +38,7 @@ const Introspection = `query Query {
       fields(includeDeprecated: true) {
         name
         description
-        args {
+        args` + optional(capabilities.FieldArgumentDeprecation, includeDeprecatedArgument) + ` {
           ...InputValue
         }
         type {
@@ -35,7 +47,7 @@ const Introspection = `query Query {
         isDeprecated
         deprecationReason
       }
-      inputFields {
+      inputFields` + optional(capabilities.InputFieldDeprecation, includeDeprecatedArgument) + ` {
         ...InputValue
       }
       interfaces {
@@ -56,7 +68,9 @@ const Introspection = `query Query {
       name
       description
       type { ...TypeRef }
-      defaultValue
+      defaultValue` + optional(capabilities.InputValueDeprecation, `
+      isDeprecated
+      deprecationReason`) + `
     }
 
     fragment TypeRef on __Type {
@@ -91,3 +105,13 @@ const Introspection = `query Query {
         }
       }
     }`
+}
+
+// optional returns text only when the server supports that part. Otherwise it returns "".
+func optional(supported bool, text string) string {
+	if supported {
+		return text
+	}
+
+	return ""
+}

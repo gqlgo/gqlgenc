@@ -1,308 +1,282 @@
+// Package config loads the configuration file (.gqlgenc.yml).
+//
+// Config holds only the configuration values. It does not hold what is loaded from the configuration, such as
+// the schema, the queries, or Go type bindings; the caller (main) loads those in order.
 package config
 
 import (
-	"bytes"
-	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/99designs/gqlgen/codegen/config"
-	"github.com/Yamashou/gqlgenc/clientv2"
-	"github.com/Yamashou/gqlgenc/introspection"
 	"github.com/goccy/go-yaml"
-	"github.com/vektah/gqlparser/v2"
-	"github.com/vektah/gqlparser/v2/ast"
-	"github.com/vektah/gqlparser/v2/validator"
 )
 
-// Config extends the gqlgen basic config
-// and represents the config file
+// errNoSchemaSource is returned when neither a local schema nor a remote
+// endpoint is configured.
+var errNoSchemaSource = errors.New("neither 'schema' nor 'endpoint' specified. Use schema to load from a local file, use endpoint to load from a remote server (using introspection)")
+
+// Config is the configuration loaded from the configuration file. LoadConfig builds it from fileConfig.
+// It does not mirror the YAML shape (fileConfig); it is shaped for use by each phase of generation.
 type Config struct {
-	SchemaFilename StringList           `yaml:"schema,omitempty"`
-	Model          config.PackageConfig `yaml:"model,omitempty"`
-	AutoBind       []string             `yaml:"autobind"`
-	Client         config.PackageConfig `yaml:"client,omitempty"`
-	Federation     config.PackageConfig `yaml:"federation,omitempty"`
-	Models         config.TypeMap       `yaml:"models,omitempty"`
-	Endpoint       *EndPointConfig      `yaml:"endpoint,omitempty"`
-	Generate       *GenerateConfig      `yaml:"generate,omitempty"`
+	// SchemaFiles is the list of schema files (sorted by name) expanded from the globs in schema.files.
+	// Exactly one of SchemaFiles and Endpoint is set.
+	SchemaFiles []string
+	// Endpoint is schema.endpoint: the server from which the schema is fetched via introspection.
+	Endpoint *EndPointConfig
+	// FederationVersion is schema.federation.version. If 0, Apollo Federation directives are not added to
+	// the schema.
+	FederationVersion int
 
-	Query []string `yaml:"query"`
+	// Query is query.files: the globs of the query files.
+	Query []string
 
-	// gqlgen config struct
-	GQLConfig *config.Config `yaml:"-"`
+	// TypeAutobind is bind.type.packages: the packages whose same-named Go types schema types are bound to.
+	TypeAutobind []string
+	// Models is bind.type.named: the bound Go type ("import/path.TypeName") for each schema type name.
+	Models map[string]string
+	// FragmentAutobind is bind.fragment.packages: the packages whose same-named Go types fragments are bound to.
+	FragmentAutobind []string
+
+	// ModelGen is the output location of generate.model.file. It is optional (IsDefined is false).
+	ModelGen PackageConfig
+	// ModelOnlyUsed reports whether only the Input / Enum types used by the queries are generated (default true).
+	// When false, every Input / Enum type in the schema is generated.
+	ModelOnlyUsed bool
+	// QueryGen is the output location of generate.query.file. It is optional.
+	QueryGen PackageConfig
+	// GenerateGetters is generate.query.getters: whether getters are generated for response types.
+	GenerateGetters bool
+	// ClientGen is the output location of generate.client.file. It is optional.
+	ClientGen PackageConfig
 }
 
-var cfgFilenames = []string{".gqlgenc.yml", "gqlgenc.yml", "gqlgenc.yaml"}
-
-// StringList is a simple array of strings
-type StringList []string
-
-// Has checks if the strings array has a give value
-func (a StringList) Has(file string) bool {
-	return slices.Contains(a, file)
+// fileConfig is the on-disk .gqlgenc.yml schema. gqlgenc owns this schema and
+// translates it into Config; the raw gqlgen config is not exposed. The gqlgen
+// settings that v3 always requires (json/v2 tags, etc.) are fixed internally.
+type fileConfig struct {
+	Schema   schemaConfig   `yaml:"schema"`
+	Query    queryConfig    `yaml:"query"`
+	Bind     bindConfig     `yaml:"bind,omitempty"`
+	Generate generateConfig `yaml:"generate"`
 }
 
-// LoadConfigFromDefaultLocations looks for a config file in the specified directory, and all parent directories
-// walking up the tree. The closest config file will be returned.
-func LoadConfigFromDefaultLocations(dir string) (*Config, error) {
-	cfgFile, err := findCfg(dir)
-	if err != nil {
-		return nil, fmt.Errorf("not found Config. Config could not be found. Please make sure the name of the file is correct. want={.gqlgenc.yml, gqlgenc.yml, gqlgenc.yaml}, got=%s: %w", dir, err)
-	}
-
-	return LoadConfig(cfgFile)
+// schemaConfig is the schema source: local files or a remote endpoint (exactly
+// one), plus the Apollo Federation setting that shapes how the schema parses.
+type schemaConfig struct {
+	Files      []string          `yaml:"files,omitempty"`
+	Endpoint   *EndPointConfig   `yaml:"endpoint,omitempty"`
+	Federation *federationConfig `yaml:"federation,omitempty"`
 }
 
-// EndPointConfig are the allowed options for the 'endpoint' config
-type EndPointConfig struct {
-	URL     string            `yaml:"url"`
-	Headers map[string]string `yaml:"headers,omitempty"`
+// federationConfig enables Apollo Federation schema directives of the given version.
+type federationConfig struct {
+	Version int `yaml:"version"`
 }
 
-// findCfg searches for the config file in this directory and all parents up the tree
-// looking for the closest match
-func findCfg(path string) (string, error) {
-	var err error
-	var dir string
-	if path == "." {
-		dir, err = os.Getwd()
-	} else {
-		dir = path
-		_, err = os.Stat(dir)
-	}
-	if err != nil {
-		return "", fmt.Errorf("unable to get directory \"%s\" to findCfg: %w", dir, err)
-	}
-
-	cfg := findCfgInDir(dir)
-
-	for cfg == "" && dir != filepath.Dir(dir) {
-		dir = filepath.Dir(dir)
-		cfg = findCfgInDir(dir)
-	}
-
-	if cfg == "" {
-		return "", os.ErrNotExist
-	}
-
-	return cfg, nil
+// queryConfig is the query source files.
+type queryConfig struct {
+	Files []string `yaml:"files,omitempty"`
 }
 
-func findCfgInDir(dir string) string {
-	for _, cfgName := range cfgFilenames {
-		path := filepath.Join(dir, cfgName)
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
-	}
-
-	return ""
+// bindConfig binds GraphQL names to existing Go types: type binds schema types,
+// fragment binds query fragments. Bindings affect all generation (models and
+// query response types), so they are kept separate from the generation outputs.
+type bindConfig struct {
+	Type     typeBindConfig     `yaml:"type,omitempty"`
+	Fragment fragmentBindConfig `yaml:"fragment,omitempty"`
 }
 
-var path2regex = strings.NewReplacer(
-	`.`, `\.`,
-	`*`, `.+`,
-	`\`, `[\\/]`,
-	`/`, `[\\/]`,
-)
+// typeBindConfig binds schema types: packages binds type names to same-named Go
+// types in the listed packages, named binds individual GraphQL types to Go types.
+type typeBindConfig struct {
+	Packages []string                   `yaml:"packages,omitempty"`
+	Named    map[string]namedTypeConfig `yaml:"named,omitempty"`
+}
 
-// LoadConfig loads and parses the config gqlgenc config
-func LoadConfig(filename string) (*Config, error) {
-	var cfg Config
-	b, err := os.ReadFile(filename)
+// namedTypeConfig is the binding of one GraphQL type in bind.type.named.
+type namedTypeConfig struct {
+	// Model is the bound Go type (in the form "import/path.TypeName").
+	Model string `yaml:"model"`
+}
+
+// fragmentBindConfig binds fragment names to same-named Go types in the listed packages.
+type fragmentBindConfig struct {
+	Packages []string `yaml:"packages,omitempty"`
+}
+
+// generateConfig lists the files to generate. model is optional: when set the
+// query's input and enum types are generated, when omitted they are shared via
+// bind.type.packages. The package of each file is inferred from its directory.
+type generateConfig struct {
+	Model  generateModelConfig  `yaml:"model,omitempty"`
+	Query  generateQueryConfig  `yaml:"query,omitempty"`
+	Client generateClientConfig `yaml:"client,omitempty"`
+}
+
+// generateModelConfig is the generated input/enum model output. onlyUsed
+// (default true) restricts generation to the input/enum types the queries
+// actually use; set false to generate every input/enum type in the schema.
+type generateModelConfig struct {
+	File     string `yaml:"file,omitempty"`
+	OnlyUsed *bool  `yaml:"onlyUsed,omitempty"`
+}
+
+// generateQueryConfig is the generated query_gen.go output: the response types
+// (file) and the getter toggle (which applies to all types generated into the
+// file, fragment types included).
+type generateQueryConfig struct {
+	File    string `yaml:"file,omitempty"`
+	Getters bool   `yaml:"getters,omitempty"`
+}
+
+// generateClientConfig is the generated typed client output.
+type generateClientConfig struct {
+	File string `yaml:"file,omitempty"`
+}
+
+// LoadConfig reads, parses and validates a .gqlgenc.yml file and translates it
+// into Config.
+func LoadConfig(configFilename string) (*Config, error) {
+	configContent, err := os.ReadFile(configFilename)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read config: %w", err)
 	}
 
-	confContent := []byte(os.ExpandEnv(string(b)))
-
-	decoder := yaml.NewDecoder(bytes.NewReader(confContent), yaml.DisallowUnknownField())
-	if err := decoder.Decode(&cfg); err != nil {
+	var fc fileConfig
+	yamlDecoder := yaml.NewDecoder(strings.NewReader(os.ExpandEnv(string(configContent))), yaml.DisallowUnknownField())
+	if err := yamlDecoder.Decode(&fc); err != nil {
 		return nil, fmt.Errorf("unable to parse config: %w", err)
 	}
 
-	if cfg.SchemaFilename != nil && cfg.Endpoint != nil {
-		return nil, fmt.Errorf("'schema' and 'endpoint' both specified. Use schema to load from a local file, use endpoint to load from a remote server (using introspection)")
+	// validation
+	hasFiles := len(fc.Schema.Files) > 0
+	hasEndpoint := fc.Schema.Endpoint != nil
+	if hasFiles && hasEndpoint {
+		return nil, errors.New("'schema.files' and 'schema.endpoint' both specified. Use files to load from local files, use endpoint to load from a remote server (using introspection)")
+	}
+	if !hasFiles && !hasEndpoint {
+		return nil, errNoSchemaSource
+	}
+	if len(fc.Query.Files) == 0 {
+		return nil, errors.New("'query.files' is required")
+	}
+	if fc.Generate.Query.File == "" && fc.Generate.Model.File == "" {
+		return nil, errors.New("neither 'generate.query.file' nor 'generate.model.file' specified, at least one generation target is required")
+	}
+	if fc.Generate.Client.File != "" && fc.Generate.Query.File == "" {
+		return nil, errors.New("'generate.client.file' is set, 'generate.query.file' must be set")
 	}
 
-	if cfg.SchemaFilename == nil && cfg.Endpoint == nil {
-		return nil, fmt.Errorf("neither 'schema' nor 'endpoint' specified. Use schema to load from a local file, use endpoint to load from a remote server (using introspection)")
-	}
-
-	// https://github.com/99designs/gqlgen/blob/3a31a752df764738b1f6e99408df3b169d514784/codegen/config/config.go#L120
-	files := StringList{}
-	for _, f := range cfg.SchemaFilename {
-		var matches []string
-
-		// for ** we want to override default globbing patterns and walk all
-		// subdirectories to match schema files.
-		if strings.Contains(f, "**") {
-			pathParts := strings.SplitN(f, "**", 2)
-			rest := strings.TrimPrefix(strings.TrimPrefix(pathParts[1], `\`), `/`)
-			// turn the rest of the glob into a regex, anchored only at the end because ** allows
-			// for any number of dirs in between and walk will let us match against the full path name
-			globRe := regexp.MustCompile(path2regex.Replace(rest) + `$`)
-
-			if err := filepath.Walk(pathParts[0], func(path string, info os.FileInfo, err error) error {
-				if err != nil {
-					return err
-				}
-
-				if globRe.MatchString(strings.TrimPrefix(path, pathParts[0])) {
-					matches = append(matches, path)
-				}
-
-				return nil
-			}); err != nil {
-				return nil, fmt.Errorf("failed to walk schema at root %s: %w", pathParts[0], err)
-			}
-		} else {
-			matches, err = filepath.Glob(f)
-			if err != nil {
-				return nil, fmt.Errorf("failed to glob schema filename %s: %w", f, err)
-			}
+	var models map[string]string
+	for _, typeName := range slices.Sorted(maps.Keys(fc.Bind.Type.Named)) {
+		model := fc.Bind.Type.Named[typeName].Model
+		if model == "" {
+			return nil, fmt.Errorf("'bind.type.named.%s.model' is required", typeName)
 		}
-
-		for _, m := range matches {
-			if !files.Has(m) {
-				files = append(files, m)
-			}
+		if models == nil {
+			models = make(map[string]string, len(fc.Bind.Type.Named))
 		}
+		models[typeName] = model
 	}
 
-	if len(files) > 0 {
-		cfg.SchemaFilename = files
+	var federationVersion int
+	if fc.Schema.Federation != nil {
+		federationVersion = fc.Schema.Federation.Version
 	}
 
-	models := make(config.TypeMap)
-	if cfg.Models != nil {
-		models = cfg.Models
+	c := Config{
+		SchemaFiles:       nil,
+		Endpoint:          fc.Schema.Endpoint,
+		FederationVersion: federationVersion,
+		Query:             fc.Query.Files,
+		TypeAutobind:      fc.Bind.Type.Packages,
+		Models:            models,
+		FragmentAutobind:  fc.Bind.Fragment.Packages,
+		ModelGen:          PackageConfig{},
+		ModelOnlyUsed:     fc.Generate.Model.OnlyUsed == nil || *fc.Generate.Model.OnlyUsed,
+		QueryGen:          PackageConfig{},
+		GenerateGetters:   fc.Generate.Query.Getters,
+		ClientGen:         PackageConfig{},
 	}
 
-	sources := []*ast.Source{}
-
-	for _, filename := range cfg.SchemaFilename {
-		filename = filepath.ToSlash(filename)
-		var err error
-		var schemaRaw []byte
-		schemaRaw, err = os.ReadFile(filename)
+	// For each output location, make the file name absolute and derive the package name and import path from the
+	// directory. model can be omitted when the models already generated on the server side (gqlgen) are used via autobind.
+	outputs := []struct {
+		key      string
+		filename string
+		output   *PackageConfig
+	}{
+		{key: "generate.model.file", filename: fc.Generate.Model.File, output: &c.ModelGen},
+		{key: "generate.query.file", filename: fc.Generate.Query.File, output: &c.QueryGen},
+		{key: "generate.client.file", filename: fc.Generate.Client.File, output: &c.ClientGen},
+	}
+	for _, o := range outputs {
+		*o.output, err = newPackageConfig(o.filename)
 		if err != nil {
-			return nil, fmt.Errorf("unable to open schema: %w", err)
-		}
-
-		sources = append(sources, &ast.Source{Name: filename, Input: string(schemaRaw)})
-	}
-
-	structFieldsAlwaysPointers := true
-	enableClientJsonOmitemptyTag := true
-	enableModelJsonOmitzeroTag := false
-	if cfg.Generate == nil {
-		cfg.Generate = &GenerateConfig{
-			StructFieldsAlwaysPointers:   &structFieldsAlwaysPointers,
-			EnableClientJsonOmitemptyTag: &enableClientJsonOmitemptyTag,
-			EnableClientJsonOmitzeroTag:  &enableModelJsonOmitzeroTag,
+			return nil, fmt.Errorf("%s: %w", o.key, err)
 		}
 	}
-	if cfg.Generate.StructFieldsAlwaysPointers == nil {
-		cfg.Generate.StructFieldsAlwaysPointers = &structFieldsAlwaysPointers
-	}
-	if cfg.Generate.EnableClientJsonOmitemptyTag == nil {
-		cfg.Generate.EnableClientJsonOmitemptyTag = &enableClientJsonOmitemptyTag
-	}
-	if cfg.Generate.EnableClientJsonOmitzeroTag == nil {
-		cfg.Generate.EnableClientJsonOmitzeroTag = &enableModelJsonOmitzeroTag
+
+	if hasFiles {
+		c.SchemaFiles, err = schemaFilenames(fc.Schema.Files)
+		if err != nil {
+			return nil, err
+		}
+		// If the globs match no file, there is nothing to load the schema from.
+		if len(c.SchemaFiles) == 0 {
+			return nil, errNoSchemaSource
+		}
 	}
 
-	cfg.GQLConfig = &config.Config{
-		Model:    cfg.Model,
-		Models:   models,
-		AutoBind: cfg.AutoBind,
-		// TODO: gqlgen must be set exec but client not used
-		Exec:                           config.ExecConfig{Filename: "generated.go"},
-		Directives:                     map[string]config.DirectiveConfig{},
-		Sources:                        sources,
-		StructFieldsAlwaysPointers:     *cfg.Generate.StructFieldsAlwaysPointers,
-		ReturnPointersInUnmarshalInput: false,
-		ResolversAlwaysReturnPointers:  true,
-		NullableInputOmittable:         cfg.Generate.NullableInputOmittable,
-		EnableModelJsonOmitemptyTag:    cfg.Generate.EnableClientJsonOmitemptyTag,
-		EnableModelJsonOmitzeroTag:     cfg.Generate.EnableClientJsonOmitzeroTag,
-	}
-
-	if err := cfg.Client.Check(); err != nil {
-		return nil, fmt.Errorf("config.exec: %w", err)
-	}
-
-	return &cfg, nil
+	return &c, nil
 }
 
-// LoadSchema load and parses the schema from a local file or a remote server
-func (c *Config) LoadSchema(ctx context.Context) error {
-	var schema *ast.Schema
-	if c.SchemaFilename != nil {
-		s, err := c.loadLocalSchema()
-		if err != nil {
-			return fmt.Errorf("load local schema failed: %w", err)
-		}
+// EndPointConfig are the allowed options for the 'endpoint' config.
+type EndPointConfig struct {
+	Headers Header `yaml:"headers,omitempty"`
+	URL     string `yaml:"url"`
+}
 
-		schema = s
-	} else {
-		s, err := c.loadRemoteSchema(ctx)
-		if err != nil {
-			return fmt.Errorf("load remote schema failed: %w", err)
-		}
+// Header is the YAML representation of HTTP headers. A value can be either a string or a list of strings.
+//
+//	headers:
+//	  Authorization: "Bearer token"
+//	  Accept: ["application/json", "text/plain"]
+type Header http.Header
 
-		schema = s
+// UnmarshalYAML accepts both string scalars and lists of strings as header values.
+func (h *Header) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw map[string]any
+	if err := unmarshal(&raw); err != nil {
+		return err
 	}
 
-	if schema.Query == nil {
-		schema.Query = &ast.Definition{
-			Kind: ast.Object,
-			Name: "Query",
+	result := make(Header, len(raw))
+	for key, value := range raw {
+		switch v := value.(type) {
+		case string:
+			result[key] = []string{v}
+		case []any:
+			values := make([]string, 0, len(v))
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return fmt.Errorf("header %q: values must be strings, got %T", key, item)
+				}
+				values = append(values, s)
+			}
+			result[key] = values
+		default:
+			return fmt.Errorf("header %q: value must be a string or a list of strings, got %T", key, value)
 		}
-		schema.Types["Query"] = schema.Query
 	}
 
-	c.GQLConfig.Schema = schema
+	*h = result
 
 	return nil
-}
-
-func (c *Config) loadRemoteSchema(ctx context.Context) (*ast.Schema, error) {
-	addHeaderInterceptor := func(ctx context.Context, req *http.Request, gqlInfo *clientv2.GQLRequestInfo, res any, next clientv2.RequestInterceptorFunc) error {
-		for key, value := range c.Endpoint.Headers {
-			req.Header.Set(key, value)
-		}
-
-		return next(ctx, req, gqlInfo, res)
-	}
-
-	gqlclient := clientv2.NewClient(http.DefaultClient, c.Endpoint.URL, nil, addHeaderInterceptor)
-
-	var res introspection.Query
-	if err := gqlclient.Post(ctx, "Query", introspection.Introspection, &res, nil); err != nil {
-		return nil, fmt.Errorf("introspection query failed: %w", err)
-	}
-
-	schema, err := validator.ValidateSchemaDocument(introspection.ParseIntrospectionQuery(c.Endpoint.URL, res))
-	if err != nil {
-		return nil, fmt.Errorf("validation error: %w", err)
-	}
-
-	return schema, nil
-}
-
-func (c *Config) loadLocalSchema() (*ast.Schema, error) {
-	schema, err := gqlparser.LoadSchema(c.GQLConfig.Sources...)
-	if err != nil {
-		return nil, fmt.Errorf("loadLocalSchema: %w", err)
-	}
-
-	return schema, nil
 }

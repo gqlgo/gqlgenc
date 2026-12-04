@@ -1,0 +1,28 @@
+schema {
+  query: Query
+}
+
+type Query {
+  search(filter: UsedFilter!, kind: UsedKind!): String!
+}
+
+# Input / Enum used by query variables
+input UsedFilter {
+  keyword: String!
+}
+
+enum UsedKind {
+  FOO
+  BAR
+}
+
+# Input / Enum referenced by no query. Generated only with onlyUsed: false
+input UnusedFilter {
+  keyword: String!
+  kind: UnusedKind!
+}
+
+enum UnusedKind {
+  BAZ
+  QUX
+}

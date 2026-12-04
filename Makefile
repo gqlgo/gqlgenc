@@ -1,10 +1,17 @@
 MAKEFLAGS=--no-builtin-rules --no-builtin-variables --always-make
 
 fmt:
-	goimports -local github.com/Yamashou/gqlgenc -w . && gofumpt -extra -w . && gci write -s Standard -s Default .
+	go tool golangci-lint fmt
 
 lint:
-	golangci-lint cache clean && golangci-lint run
+	go tool golangci-lint run
+
+build:
+	go build -v ./...
 
 test:
 	go test -v ./...
+
+# Measure the total time of the gqlgenc command with synthetic schemas and queries (small, medium, large)
+bench:
+	go test -run '^$$' -bench BenchmarkRun -benchtime 3x .

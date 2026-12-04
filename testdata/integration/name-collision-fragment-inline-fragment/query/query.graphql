@@ -1,0 +1,14 @@
+# The fragment's name (Item) and the inline fragment's type condition (Item) become the same Go field name Item.
+# One of them would be dropped from the generated type, so generation reports an error.
+fragment Item on Item {
+  name
+}
+
+query SpreadEqualsTypeCondition($id: ID!) {
+  node(id: $id) {
+    ... on Item {
+      id
+    }
+    ...Item
+  }
+}

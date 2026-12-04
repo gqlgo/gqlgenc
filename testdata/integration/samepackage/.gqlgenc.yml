@@ -1,0 +1,14 @@
+# A setup that writes query and client into the same directory (= the same Go package).
+# A fixture checking that client_gen.go does not qualify response types and Document constants with its own package name
+# (qualifying them would be a self-import and would not compile).
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

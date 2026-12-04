@@ -1,0 +1,22 @@
+# A fixture with a self-referencing layout: the model output package is also listed in bind.type.packages, and
+# handwritten code in the same package (gen/helper.go) refers to generated types.
+# On regeneration, autobind loads the package in a broken state with model_gen.go deleted, so
+# unless the TypeBinder cache is evicted after modelgen, type resolution in codegen
+# fails with "unable to find type" (a regression test for that).
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+bind:
+  type:
+    packages:
+      - github.com/Yamashou/gqlgenc/v3/testdata/integration/selfbind/gen
+generate:
+  model:
+    file: ./gen/model_gen.go
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

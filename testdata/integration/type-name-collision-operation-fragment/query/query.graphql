@@ -1,0 +1,12 @@
+# Operations and fragments have separate namespaces, so GraphQL allows them to have the same name.
+# Both become the Go type Payload and the same type would be declared twice, so generation reports an error.
+fragment Payload on Payload {
+  success
+}
+
+query Payload {
+  payload {
+    ...Payload
+    message
+  }
+}

@@ -1,0 +1,13 @@
+# A setup where operation names are not in the form of exported Go names (lowercase first letter, initialisms like Id, underscores).
+# A fixture checking that the types in query_gen.go and the references in client_gen.go get the same Go names and compile.
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

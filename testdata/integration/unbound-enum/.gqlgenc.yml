@@ -1,0 +1,13 @@
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./domain/query_gen.go
+  client:
+    file: ./query/client_gen.go
+# Neither generate.model.file nor bind is set, so enum Status is bound nowhere.
+# Reproduces the misconfiguration in UC1 (sharing models between client and server) where the autobind target has no enum type.

@@ -1,0 +1,12 @@
+# A fragment's name is the same as the name of a nested type of another operation (ParentType_fieldName). Checks that generation fails.
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

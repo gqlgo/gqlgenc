@@ -1,0 +1,12 @@
+# An operation and a fragment have the same name (both become the Go type Payload). Checks that generation fails.
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+generate:
+  query:
+    file: ./gen/query_gen.go
+  client:
+    file: ./gen/client_gen.go

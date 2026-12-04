@@ -1,0 +1,22 @@
+schema:
+  files:
+    - ./schema/*.graphql
+query:
+  files:
+    - ./query/*.graphql
+bind:
+  type:
+    # Bind the custom scalar Timestamp to an existing Go type (Raw is not set, so it defaults to graphql.String)
+    named:
+      Timestamp:
+        model: github.com/99designs/gqlgen/graphql.Time
+generate:
+  # file is set, so gqlgenc generates model_gen.go. The schema contains an interface (Node) /
+  # a union (SearchResult) / objects, but only Input and Enum types are generated;
+  # this checks that interfaces / unions / objects are left out.
+  model:
+    file: ./domain/model_gen.go
+  query:
+    file: ./domain/query_gen.go
+  client:
+    file: ./query/client_gen.go
