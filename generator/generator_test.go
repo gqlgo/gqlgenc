@@ -42,6 +42,7 @@ var nonGoldenFixtures = map[string]bool{
 	"field_name_collision":     true, // expects an error; see TestGenerator_fieldNameCollision
 	"client_only_unbound_type": true, // expects an error; see TestGenerator_clientOnlyUnboundType
 	"subscription_operation":   true, // expects an error; see TestGenerator_subscriptionOperation
+	"query_errors":             true, // expects errors; see TestGenerator_queryErrors
 }
 
 func (s *Suite) TestGenerator_withTestData() {
@@ -279,6 +280,75 @@ func (s *Suite) TestGenerator_subscriptionOperation() {
 	s.Require().ErrorContains(err, "ItemDeleted (queries/query.graphql:14)")
 	s.NotContains(err.Error(), "GetItem")
 	s.NoFileExists(filepath.Join("actual", "client.go"))
+}
+
+// TestGenerator_queryErrors verifies that a query file gqlgenc cannot generate a client
+// for is an error that names what is wrong, and that no client file is written.
+func (s *Suite) TestGenerator_queryErrors() {
+	tests := []struct {
+		name     string
+		query    string
+		wantErrs []string
+	}{
+		{
+			name: "a field that is not in the schema",
+			query: `query GetUser($id: ID!) {
+    user(id: $id) {
+        nickname
+    }
+}`,
+			wantErrs: []string{"queries/query.graphql:3", `Cannot query field "nickname" on type "User"`},
+		},
+		{
+			name:     "a query that does not parse",
+			query:    `query GetUser($id: ID!) { user(id: $id) {`,
+			wantErrs: []string{"queries/query.graphql:1", "Expected Name, found <EOF>"},
+		},
+		{
+			name: "two operations with the same name",
+			query: `query GetUser($id: ID!) { user(id: $id) { id } }
+query GetUser($id: ID!) { user(id: $id) { name } }`,
+			wantErrs: []string{`There can be only one operation named "GetUser"`},
+		},
+		{
+			name: "two operations whose names become the same Go name",
+			query: `query GetUser($id: ID!) { user(id: $id) { id } }
+query getUser($id: ID!) { user(id: $id) { name } }`,
+			wantErrs: []string{"is not unique operation name", "duplicate operation: getUser"},
+		},
+		{
+			name: "two fragments with the same name",
+			query: `fragment UserFields on User { id }
+fragment UserFields on User { name }
+query GetUser($id: ID!) { user(id: $id) { ...UserFields } }`,
+			wantErrs: []string{`There can be only one fragment named "UserFields"`},
+		},
+		{
+			name: "a fragment named like a type of the schema",
+			query: `fragment User on User { id }
+query GetUser($id: ID!) { user(id: $id) { ...User } }`,
+			wantErrs: []string{"generating fragment failed", "User is duplicated"},
+		},
+		{
+			name:     "an operation named like a type of the schema",
+			query:    `query User($id: ID!) { user(id: $id) { id } }`,
+			wantErrs: []string{"generating operation response failed", "User is duplicated"},
+		},
+	}
+
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			dir := s.copyFixture("query_errors")
+			s.Require().NoError(os.WriteFile(filepath.Join(dir, "queries", "query.graphql"), []byte(tt.query), 0o644))
+
+			err := generator.Generate(context.Background(), s.loadConfig())
+			for _, wantErr := range tt.wantErrs {
+				s.Require().ErrorContains(err, wantErr)
+			}
+
+			s.NoFileExists(filepath.Join(dir, "actual", "client.go"))
+		})
+	}
 }
 
 // TestGenerator_fieldNameCollision verifies that two response keys that map to the

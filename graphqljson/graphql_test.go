@@ -1776,3 +1776,56 @@ func TestUnmarshalData_containerOfAnotherKind(t *testing.T) {
 		})
 	}
 }
+
+// TestUnmarshalData_malformedInput verifies that input that is not complete, valid JSON
+// is an error instead of a partly filled value returned as a success.
+func TestUnmarshalData_malformedInput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string
+	}{
+		{name: "empty input", data: ``, wantErr: "unexpected end of JSON input"},
+		{name: "an object that is not closed", data: `{"name": "Luke"`, wantErr: "unexpected end of JSON input"},
+		{name: "a key without a value", data: `{"name":`, wantErr: "unexpected end of JSON input"},
+		{name: "an array that is not closed", data: `{"tags": ["a"`, wantErr: "unexpected end of JSON input"},
+		{name: "a nested object that is not closed", data: `{"friend": {"name": "Leia"`, wantErr: "unexpected end of JSON input"},
+		{name: "a string that is not closed", data: `{"name": "Lu`, wantErr: "unexpected EOF"},
+		{name: "a value that is not JSON", data: `{"name": Luke}`, wantErr: "invalid character 'L'"},
+		{name: "a key that is not a string", data: `{1: "Luke"}`, wantErr: "object member name must be a string"},
+		{name: "a missing comma", data: `{"name": "Luke" "tags": []}`, wantErr: "invalid character '\"'"},
+		{name: "input that is not JSON at all", data: `<html>`, wantErr: "invalid character '<'"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got struct {
+				Name   string   `graphql:"name"`
+				Tags   []string `graphql:"tags"`
+				Friend struct {
+					Name string `graphql:"name"`
+				} `graphql:"friend"`
+			}
+
+			err := graphqljson.UnmarshalData([]byte(tt.data), &got)
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// TestUnmarshalData_nonPointer verifies that a destination that is not a pointer is an
+// error instead of a panic.
+func TestUnmarshalData_nonPointer(t *testing.T) {
+	t.Parallel()
+
+	var got struct {
+		Name string `graphql:"name"`
+	}
+
+	err := graphqljson.UnmarshalData([]byte(`{"name": "Luke"}`), got)
+	require.ErrorContains(t, err, "cannot decode into non-pointer")
+}
