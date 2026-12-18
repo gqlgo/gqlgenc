@@ -7,6 +7,8 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/99designs/gqlgen/graphql"
 )
@@ -103,12 +105,93 @@ func (e *Encoder) Encode(v reflect.Value) ([]byte, error) {
 //
 // Postconditions:
 //   - the output follows encoding/json v1 semantics except for the gqlgen marshaler hooks and e.NilSliceAsEmptyArray
+//   - a graphql.Upload is encoded as null
 func (e *Encoder) encode(ctx context.Context, v any) ([]byte, error) {
-	return jsonv2.Marshal(v, jsonv2.JoinOptions(
+	encoded, _, err := e.encodeWithUploads(ctx, v)
+
+	return encoded, err
+}
+
+// encodedUpload is a file found while encoding a value, and where it was found.
+type encodedUpload struct {
+	// Path is the place of the file in the encoded value, in the form the map
+	// field of the GraphQL multipart request spec takes: the object names and
+	// array indexes from the root, joined by dots, for example
+	// variables.input.images.0.image.
+	Path string
+	// Upload is the file.
+	Upload graphql.Upload
+}
+
+// encodeWithUploads encodes v and lists the files it holds.
+//
+// Arguments:
+//   - ctx: passed to MarshalGQLContext of values implementing graphql.ContextMarshaler
+//   - v: the value to encode; nil is encoded as null
+//
+// Returns:
+//   - []byte: the JSON encoding of v
+//   - []encodedUpload: the files of v, in the order they appear in the encoding
+//   - error: non-nil if v or one of its elements cannot be encoded
+//
+// Preconditions:
+//   - none
+//
+// Postconditions:
+//   - every graphql.Upload in v is encoded as null, wherever it is: in a struct, a list, a map, or behind a pointer or
+//     an interface
+//   - a graphql.Upload is listed exactly when its File is not nil
+//   - a value that encodes itself, with MarshalGQL, MarshalGQLContext, MarshalJSON or MarshalText, is not searched for files
+func (e *Encoder) encodeWithUploads(ctx context.Context, v any) ([]byte, []encodedUpload, error) {
+	var encodedUploads []encodedUpload
+
+	uploadMarshaler := jsonv2.MarshalToFunc(func(enc *jsontext.Encoder, upload graphql.Upload) error {
+		err := enc.WriteToken(jsontext.Null)
+		if err != nil {
+			return err
+		}
+
+		if upload.File == nil {
+			return nil
+		}
+
+		// After the null is written, the stack pointer is the place of that null.
+		encodedUploads = append(encodedUploads, encodedUpload{
+			Path:   uploadPath(enc.StackPointer()),
+			Upload: upload,
+		})
+
+		return nil
+	})
+
+	encoded, err := jsonv2.Marshal(v, jsonv2.JoinOptions(
 		jsonv1.DefaultOptionsV1(),
-		jsonv2.WithMarshalers(gqlMarshalers(ctx, e.NilSliceAsEmptyArray)),
+		jsonv2.WithMarshalers(jsonv2.JoinMarshalers(uploadMarshaler, gqlMarshalers(ctx, e.NilSliceAsEmptyArray))),
 		jsonv2.FormatNilSliceAsNull(!e.NilSliceAsEmptyArray),
 	))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return encoded, encodedUploads, nil
+}
+
+// uploadPath converts a JSON Pointer into the path form of the GraphQL multipart request spec.
+//
+// Arguments:
+//   - pointer: the place of a value in a JSON document
+//
+// Returns:
+//   - string: the object names and array indexes of pointer, joined by dots
+//
+// Preconditions:
+//   - pointer is valid
+//
+// Postconditions:
+//   - the root is the empty string
+//   - a dot in an object name is not escaped; the spec defines no escape
+func uploadPath(pointer jsontext.Pointer) string {
+	return strings.Join(slices.Collect(pointer.Tokens()), ".")
 }
 
 // gqlMarshalers builds the type-specific marshalers for the gqlgen conventions.
